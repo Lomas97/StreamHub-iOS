@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Components.WebView.Maui;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific;
 using StreamHub.Mobile;
 
 namespace StreamHub.iOS;
@@ -41,7 +42,8 @@ internal sealed class App : Application
             args.Configuration.AllowsInlineMediaPlayback = true;
             args.Configuration.AllowsAirPlayForMediaPlayback = true;
         };
-        var page = new ContentPage { Content = browser, SafeAreaEdges = SafeAreaEdges.Container };
+        var page = new ContentPage { Content = browser };
+        page.On<Microsoft.Maui.Controls.PlatformConfiguration.iOS>().SetUseSafeArea(true);
         return new Window(page);
     }
 }
