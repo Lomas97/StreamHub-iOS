@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.11" />
+    <PackageReference Include="Microsoft.AspNetCore.WebUtilities" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.Logging" />
+    <Compile Include="../StreamHub/Data/Entities.cs" Link="Shared/Entities.cs" />
+    <Compile Include="../StreamHub/Models/TmdbModels.cs" Link="Shared/TmdbModels.cs" />
+    <Compile Include="../StreamHub/Services/ITmdbClient.cs;../StreamHub/Services/TmdbClient.cs;../StreamHub/Services/TmdbOptions.cs;../StreamHub/Services/TmdbRequests.cs;../StreamHub/Services/MediaSourceContracts.cs;../StreamHub/Services/StreamResolver.cs;../StreamHub/Services/KoddoSource.cs;../StreamHub/Services/VidRiftSource.cs;../StreamHub/Services/DocumentedEmbedSources.cs;../StreamHub/Services/SubDlClient.cs;../StreamHub/Services/OpenSubtitlesClient.cs;../StreamHub/Services/CuevanaHttpTransport.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Content Include="../StreamHub/Components/Shared/MonthlyBrand.razor" Link="MonthlyBrand.razor" />
+    <Content Include="../StreamHub/wwwroot/css/themes.css;../StreamHub/wwwroot/css/componentes.css" Link="wwwroot/css/%(Filename)%(Extension)" />
+    <Content Include="../StreamHub/wwwroot/js/vidrift.js;../StreamHub/wwwroot/js/playback-progress.js;../StreamHub/wwwroot/js/hls-player.js;../StreamHub/wwwroot/js/casting.js" Link="wwwroot/js/%(Filename)%(Extension)" />
+    <Content Include="../StreamHub/wwwroot/streamhub.svg" Link="wwwroot/streamhub.svg" />
+  </ItemGroup>
+</Project>

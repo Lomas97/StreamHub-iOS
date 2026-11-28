@@ -1,0 +1,47 @@
+using Microsoft.AspNetCore.Components.WebView.Maui;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using StreamHub.Mobile;
+
+namespace StreamHub.iOS;
+
+internal static class MauiProgram
+{
+    public static MauiApp Create()
+    {
+        var builder = MauiApp.CreateBuilder();
+        builder.UseMauiApp<App>();
+        builder.Services.AddMauiBlazorWebView();
+        builder.Services.AddLocalStreamHub(builder.Configuration, FileSystem.AppDataDirectory);
+        builder.Services.AddSingleton<IDeviceSecrets, KeychainSecrets>();
+        return builder.Build();
+    }
+}
+
+internal sealed class KeychainSecrets : IDeviceSecrets
+{
+    public Task<string?> ReadAsync(string key) => SecureStorage.Default.GetAsync(key);
+
+    public Task WriteAsync(string key, string value)
+    {
+        if (value.Length > 0) return SecureStorage.Default.SetAsync(key, value);
+        SecureStorage.Default.Remove(key);
+        return Task.CompletedTask;
+    }
+}
+
+internal sealed class App : Application
+{
+    protected override Window CreateWindow(IActivationState? activationState)
+    {
+        var browser = new BlazorWebView { HostPage = "wwwroot/index.html" };
+        browser.RootComponents.Add(new RootComponent { Selector = "#app", ComponentType = typeof(Main) });
+        browser.BlazorWebViewInitializing += (_, args) =>
+        {
+            args.Configuration.AllowsInlineMediaPlayback = true;
+            args.Configuration.AllowsAirPlayForMediaPlayback = true;
+        };
+        var page = new ContentPage { Content = browser, SafeAreaEdges = SafeAreaEdges.Container };
+        return new Window(page);
+    }
+}

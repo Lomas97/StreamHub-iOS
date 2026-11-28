@@ -1,0 +1,34 @@
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg, #0b0e14); color: var(--fg, #f5f6fb); font-family: system-ui, sans-serif; }
+button, input, select { font: inherit; }
+button { cursor: pointer; color: inherit; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mobile-header, .mobile-nav, .mobile-main { padding: .75rem clamp(.85rem, 3vw, 1.5rem); }
+.mobile-header, .mobile-search, .mobile-actions, .mobile-fields { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
+.mobile-header { justify-content: space-between; background: var(--surface); }
+.mobile-brand, .mobile-nav button { background: none; border: 0; padding: .35rem; }
+.mobile-brand { display: flex; align-items: center; gap: .45rem; font-size: 1.2rem; font-weight: 800; }
+.mobile-brand img { width: 1.8rem; height: 1.8rem; }
+.mobile-nav { display: flex; flex-wrap: wrap; gap: .25rem .6rem; border-bottom: 1px solid #ffffff24; }
+.mobile-main { max-width: 72rem; margin: auto; }
+.mobile-main h1 { font-size: clamp(1.55rem, 5vw, 2.25rem); }
+.mobile-main h2 { font-size: 1.25rem; }
+.mobile-search { flex-wrap: nowrap; }
+.mobile-search input, .mobile-panel .campo, .mobile-player .campo, .mobile-fields .campo {
+    background: var(--bg); color: var(--fg); border: 1px solid #ffffff38; border-radius: .55rem; min-width: 0; padding: .6rem;
+}
+.mobile-search input { flex: 1; }
+.mobile-catalog { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr)); gap: .7rem; margin-block: 1rem; }
+.mobile-card { border: 0; background: var(--surface); padding: 0; border-radius: .65rem; overflow: hidden; text-align: start; min-width: 0; }
+.mobile-card img, .mobile-no-poster { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; display: grid; place-items: center; background: #141824; }
+.mobile-card strong { display: block; font-size: .9rem; padding: .5rem; overflow-wrap: anywhere; }
+.mobile-panel, .mobile-history { display: block; padding: .85rem; border: 1px solid #ffffff24; border-radius: .7rem; background: var(--surface); margin-bottom: .65rem; }
+.mobile-panel label, .mobile-fields label, .mobile-player label { display: block; margin-block: .5rem; }
+.mobile-panel .campo, .mobile-player .campo, .mobile-fields .campo { display: block; max-width: 100%; }
+.mobile-history { width: 100%; text-align: start; }
+.mobile-player .inline-playback-screen { position: relative; }
+.mobile-player :is(video, iframe) { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: .65rem; background: black; }
+.mobile-player .subdl-captions { position: absolute; inset: auto 5% 12%; text-align: center; pointer-events: none; }
+.mobile-player .subdl-captions span { color: white; background: #000c; }
+.mobile-actions { margin-block: .65rem; }
+[hidden] { display: none !important; }

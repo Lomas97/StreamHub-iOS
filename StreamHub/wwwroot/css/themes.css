@@ -1,0 +1,33 @@
+/* Temas de plataforma: se activan con data-theme en <html>/<body>. */
+:root {
+    --bg: #141414;
+    --fg: #f5f5f5;
+    --accent: #e50914;
+    --surface: #1f1f1f;
+    --radius: 0.5rem;
+    --font: "Segoe UI", system-ui, sans-serif;
+    --card-shadow: 0 0.5rem 1rem rgba(0,0,0,.5);
+    --safe-margin: 5%;
+    --font-size-base: clamp(1rem, 1.2vw + 0.6rem, 1.5rem);
+}
+
+[data-theme="netflix"]   { --bg: #141414; --accent: #e50914; --surface: #1f1f1f; --radius: .25rem; }
+[data-theme="prime"]     { --bg: #0f171e; --accent: #00a8e1; --surface: #1b2530; --radius: .5rem; }
+[data-theme="max"]       { --bg: #0b0b2b; --accent: #7a3cff; --surface: #1a1a4a; --radius: .75rem; }
+[data-theme="disney"]    { --bg: #0b1030; --accent: #3b82f6; --surface: #16204f; --radius: 1.25rem; }
+[data-theme="apple"]     { --bg: #000;    --accent: #ffffff; --surface: #1c1c1e; --radius: 1rem; }
+[data-theme="movistar"]  { --bg: #0a1a22; --accent: #00a9e0; --surface: #14303d; --radius: .5rem; }
+
+body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font);
+    font-size: var(--font-size-base);
+}
+
+/* Foco TV: visible y sin depender de :hover */
+:where(a, button, [tabindex]):focus-visible {
+    outline: 0.2rem solid var(--accent);
+    outline-offset: 0.15rem;
+    transform: scale(1.08);
+}

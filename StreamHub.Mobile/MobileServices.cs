@@ -1,0 +1,91 @@
+using System.Net.Http.Headers;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using StreamHub.Services;
+
+namespace StreamHub.Mobile;
+
+public static class MobileServices
+{
+    internal const string TmdbKey = "Tmdb:ApiToken";
+    internal const string SubDlKey = "SubDL:ApiKey";
+    internal const string OpenKey = "OpenSubtitles:ApiKey";
+    internal const string OpenToken = "OpenSubtitles:Token";
+    internal static readonly string[] Keys = [TmdbKey, SubDlKey, OpenKey, OpenToken];
+
+    public static void AddLocalStreamHub(this IServiceCollection services, IConfiguration configuration, string dataDirectory)
+    {
+        services.AddSingleton<IConfiguration>(configuration);
+        services.AddSingleton(new LocalState(dataDirectory));
+        services.AddMemoryCache();
+        services.AddSingleton(Options.Create(new TmdbOptions()));
+        services.AddSingleton(new TmdbRequests(CancellationToken.None));
+        services.AddTransient<CatalogAuthorization>();
+        services.AddHttpClient<ITmdbClient, TmdbClient>(client =>
+        {
+            client.BaseAddress = new Uri("https://api.themoviedb.org/3/");
+            client.Timeout = TimeSpan.FromSeconds(12);
+        }).AddHttpMessageHandler<CatalogAuthorization>().RemoveAllLoggers();
+        services.AddHttpClient<KoddoSource>(client => client.Timeout = TimeSpan.FromSeconds(8))
+            .ConfigurePrimaryHttpMessageHandler(() => CuevanaHttpTransport.CreateFor("koddo.to", useSecureDns: true))
+            .RemoveAllLoggers();
+        services.AddTransient<IMediaSourceProvider>(sp => sp.GetRequiredService<KoddoSource>());
+        services.AddTransient<IMediaSourceProvider, VidRiftSource>();
+        services.AddTransient<IMediaSourceProvider, RiveSource>();
+        services.AddTransient<IMediaSourceProvider, ChillflixSource>();
+        services.AddTransient<IMediaSourceProvider>(_ => new VidLinkEmbedSource());
+        foreach (var definition in DirectoryEmbedSource.All)
+            services.AddTransient<IMediaSourceProvider>(_ => new DirectoryEmbedSource(definition, false));
+        services.AddTransient<MobileSources>();
+        services.AddSingleton<SubDlClient>();
+        services.AddSingleton<OpenSubtitlesClient>();
+        foreach (var host in new[] { SubDlClient.SearchHost, SubDlClient.DownloadHost, OpenSubtitlesClient.ApiHost, OpenSubtitlesClient.FileHost })
+            services.AddHttpClient(host, client => client.Timeout = TimeSpan.FromSeconds(8))
+                .ConfigurePrimaryHttpMessageHandler(() => CuevanaHttpTransport.CreateFor(host)).RemoveAllLoggers();
+    }
+
+    private sealed class CatalogAuthorization(IConfiguration configuration) : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri?.IdnHost == "api.themoviedb.org" && configuration[TmdbKey] is { Length: > 0 } token)
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            return base.SendAsync(request, ct);
+        }
+    }
+}
+
+internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers)
+{
+    public IEnumerable<IMediaSourceProvider> Optional => providers.Where(provider => !provider.EnabledByDefault);
+
+    public async Task<(PlaybackSource[] Sources, string[] Failures)> ResolveAsync(
+        SourceQuery query, SourceEpisode? episode, IReadOnlySet<string>? extra, CancellationToken ct)
+    {
+        var result = await Task.WhenAll(providers
+            .Where(item => item.Supports(query.MediaType) && (item.EnabledByDefault || extra?.Contains(item.Id) == true))
+            .Select(async item =>
+            {
+                try
+                {
+                    var matches = await item.SearchAsync(query, ct);
+                    foreach (var match in matches)
+                    {
+                        var sources = (await item.GetPlaybackAsync(match, episode, ct)).Options
+                            .Where(source => source.Mode != PlaybackMode.Unavailable &&
+                                source.Url is { IsAbsoluteUri: true, Scheme: "https", UserInfo.Length: 0 }).ToArray();
+                        if (sources.Length > 0) return (Sources: sources, Failure: (string?)null);
+                    }
+                    return (Sources: Array.Empty<PlaybackSource>(), Failure: (string?)null);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException or IOException)
+                {
+                    return (Sources: Array.Empty<PlaybackSource>(), Failure: item.Name);
+                }
+            }));
+        return (result.SelectMany(batch => batch.Sources).DistinctBy(option => option.Url).ToArray(),
+            result.Select(batch => batch.Failure).OfType<string>().ToArray());
+    }
+}

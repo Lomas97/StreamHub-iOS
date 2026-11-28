@@ -1,0 +1,27 @@
+<span class="marca-mensual" style="@($"--brand-start:{Theme.Start};--brand-end:{Theme.End}")">
+    <span class="marca-icono" aria-hidden="true">@Theme.Icon</span>
+    <span class="marca-texto">StreamHub</span>
+</span>
+
+@code {
+    internal sealed record BrandTheme(string Month, string Title, string Icon, string Start, string End);
+
+    internal static IReadOnlyList<BrandTheme> Themes { get; } =
+    [
+        new("Enero", "Invierno", "❄️", "#eefbff", "#83deff"),
+        new("Febrero", "San Valentín", "💘", "#ffc0d4", "#ff799e"),
+        new("Marzo", "San Patricio", "🍀", "#d5fcb0", "#60e99d"),
+        new("Abril", "Lluvia de primavera", "☔", "#c8dfff", "#95b0ff"),
+        new("Mayo", "Floración", "🌸", "#ffd8ee", "#f59fc8"),
+        new("Junio", "Empieza el verano", "☀️", "#fff0a8", "#ffbc65"),
+        new("Julio", "Sandía de verano", "🍉", "#ffb0b4", "#ff7989"),
+        new("Agosto", "Día de playa", "🏖️", "#a5f5e8", "#ffd88b"),
+        new("Septiembre", "Vuelta a clase", "🍎", "#ffd5a0", "#ff9f93"),
+        new("Octubre", "Halloween", "🎃", "#ffce91", "#ff9b65"),
+        new("Noviembre", "Otoño", "🍂", "#ffe0a6", "#d79bfa"),
+        new("Diciembre", "Navidad", "🎄", "#ffbdb5", "#95efc6")
+    ];
+
+    [Parameter] public int? Month { get; set; }
+    private BrandTheme Theme => Themes[(Month is >= 1 and <= 12 ? Month.Value : DateTime.Today.Month) - 1];
+}
