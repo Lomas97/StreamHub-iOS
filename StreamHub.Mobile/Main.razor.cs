@@ -255,7 +255,11 @@ public sealed partial class Main
                 if (selected is not null)
                     await ReadSeasonAsync(selected.SeasonNumber, requestedEpisode, ct);
             }
-            watchProviders = await Catalog.GetWatchProvidersAsync(title.Type, title.Id, State.Profile.Region, ct);
+            ct.ThrowIfCancellationRequested();
+            if (title.Type == "movie" || requestedEpisode is > 0 && episode == requestedEpisode)
+                await PlayAsync();
+            else
+                watchProviders = await Catalog.GetWatchProvidersAsync(title.Type, title.Id, State.Profile.Region, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (TmdbException ex) when (!ct.IsCancellationRequested) { CatalogError(ex); }
@@ -267,8 +271,7 @@ public sealed partial class Main
         var result = await Catalog.GetSeasonAsync(detail!.Id, number, State.Profile.Language, ct);
         ct.ThrowIfCancellationRequested();
         episodes = result?.Episodes ?? [];
-        episode = episodes.FirstOrDefault(item => item.EpisodeNumber == requested)?.EpisodeNumber ??
-            episodes.FirstOrDefault()?.EpisodeNumber ?? 0;
+        episode = episodes.FirstOrDefault(item => item.EpisodeNumber == requested)?.EpisodeNumber ?? 0;
     }
 
     private async Task ChangeSeasonAsync(ChangeEventArgs args)
@@ -283,13 +286,14 @@ public sealed partial class Main
         catch (TmdbException ex) when (!ct.IsCancellationRequested) { CatalogError(ex); }
     }
 
-    private void ChangeEpisode(ChangeEventArgs args)
+    private async Task ChangeEpisode(ChangeEventArgs args)
     {
         if (!int.TryParse(args.Value?.ToString(), out var number)) return;
         operation?.Cancel();
         episode = number;
         ResetPlayer();
         notice = null;
+        if (number > 0) await PlayAsync();
     }
 
     private SourceQuery PlaybackQuery() => new(detail!.DisplayTitle, detail.OriginalTitle ?? detail.OriginalName,
@@ -340,7 +344,7 @@ public sealed partial class Main
     private async Task OpenProviderAsync()
     {
         if (source is not { Mode: PlaybackMode.Embed, Url: { } url } embed) return;
-        try { await ProviderPlayer.OpenAsync(url, embed.Provider); }
+        try { await ProviderPlayer.OpenAsync(url, embed.Provider ?? "Reproductor"); }
         catch (InvalidOperationException) { notice = "No se pudo abrir la vista del proveedor."; }
     }
 

@@ -40,6 +40,10 @@ internal sealed class ProviderView(Uri url, string title) : UIViewController
         close.TouchUpInside += (_, _) => DismissViewController(true, null);
         var heading = new UILabel { Text = title, TextColor = UIColor.White, TextAlignment = UITextAlignment.Right };
         var controls = new UIStackView(new UIView[] { close, heading }) { Distribution = UIStackViewDistribution.Fill, Spacing = 12 };
+        var check = UIButton.FromType(UIButtonType.System);
+        check.SetTitle("Vídeo y AirPlay", UIControlState.Normal);
+        check.TouchUpInside += (_, _) => CheckVideo();
+        controls.AddArrangedSubview(check);
         status = new UILabel { TextColor = UIColor.White, Lines = 0, TextAlignment = UITextAlignment.Center, Hidden = true };
         // This browser has no Blazor script bridge and shares no website data with the application's WebView.
         using var config = new WKWebViewConfiguration
@@ -87,6 +91,28 @@ internal sealed class ProviderView(Uri url, string title) : UIViewController
         status.Text = text;
         status.Hidden = false;
     }
+
+    private void CheckVideo()
+    {
+        browser?.EvaluateJavaScript("""
+            (() => {
+                const videos = [...document.querySelectorAll('video')];
+                const video = videos.find(v => !v.paused && v.readyState > 1) || videos.find(v => v.readyState > 0) || videos[0];
+                if (!video) return videos.length ? 'El vídeo está presente, pero todavía no ha cargado.'
+                    : document.querySelector('iframe') ? 'El proveedor carga el vídeo en un marco propio. Usa los controles de ese reproductor para AirPlay.'
+                    : 'La página aún no ha mostrado un vídeo.';
+                if (video.error) return 'El vídeo devolvió el error HTML5 ' + video.error.code + '.';
+                if (!video.readyState) return 'El vídeo está presente, pero todavía no ha cargado.';
+                if (video.webkitCurrentPlaybackTargetIsWireless) return 'El vídeo ha seleccionado una salida inalámbrica.';
+                if (video.disableRemotePlayback || video.getAttribute('x-webkit-airplay') === 'deny')
+                    return 'El proveedor desactiva la reproducción remota para este vídeo.';
+                return typeof video.webkitShowPlaybackTargetPicker === 'function'
+                    ? 'WebKit ofrece AirPlay para este vídeo. Comprueba el icono del reproductor y selecciona tu televisor.'
+                    : 'WebKit no expone el selector de AirPlay para este vídeo.';
+            })()
+            """, (result, error) => Report(result is NSString message && error is null
+                ? message.ToString() : "WebKit no pudo comprobar el vídeo."));
+    }
 }
 
 internal sealed class ProviderNavigation(string host, Action<string> report) : WKNavigationDelegate
@@ -111,7 +137,7 @@ internal sealed class ProviderNavigation(string host, Action<string> report) : W
 
     public override void DecidePolicy(WKWebView webView, WKNavigationResponse response, Action<WKNavigationResponsePolicy> decide)
     {
-        if (response.ForMainFrame && response.Response is NSHttpUrlResponse { StatusCode: >= 400 } http)
+        if (response.IsForMainFrame && response.Response is NSHttpUrlResponse { StatusCode: >= 400 } http)
             report($"{host} respondió HTTP {http.StatusCode}.");
         decide(WKNavigationResponsePolicy.Allow);
     }

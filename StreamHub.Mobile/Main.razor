@@ -91,7 +91,6 @@ else
         <div class="mobile-actions">
             <button class="btn-tv sutil" @onclick="() => State.ToggleAsync(title)">@(State.List.Any(item => item.Type == title.Type && item.Id == title.Id) ? "Quitar de mi lista" : "+ Mi lista")</button>
             <button class="btn-tv sutil" @onclick="() => ToggleFavoriteAsync(title)">@(State.Favorites.Any(item => item.Type == title.Type && item.Id == title.Id) ? "Quitar favorito" : "Favorito")</button>
-            @if (detailType == "movie") { <button class="btn-tv primario" @onclick="PlayAsync">Reproducir</button> }
         </div>
         @if (detailType == "tv")
         {
@@ -100,10 +99,10 @@ else
                     @foreach (var item in detail.Seasons ?? []) { <option value="@item.SeasonNumber">@(item.Name ?? $"Temporada {item.SeasonNumber}")</option> }
                 </select></label>
                 <label>Episodio <select class="campo" value="@episode" @onchange="ChangeEpisode">
+                    <option value="0" disabled>Elige episodio</option>
                     @foreach (var item in episodes) { <option value="@item.EpisodeNumber">@item.EpisodeNumber · @item.Name</option> }
                 </select></label>
             </div>
-            <button class="btn-tv primario" disabled="@(episode <= 0)" @onclick="PlayAsync">Reproducir episodio</button>
         }
         @if (source is not null)
         {
@@ -141,6 +140,10 @@ else
                     <button class="btn-tv sutil" @onclick="MarkSeenAsync">Marcar visto</button>
                 </div>
             </section>
+        }
+        @if (source is null && notice is not null && !notice.StartsWith("Buscando", StringComparison.Ordinal) && (detailType == "movie" || episode > 0))
+        {
+            <button type="button" class="btn-tv sutil" @onclick="PlayAsync">Volver a buscar vídeo</button>
         }
         @if (!string.IsNullOrWhiteSpace(detail.Overview)) { <p>@detail.Overview</p> }
         @if (watchProviders is not null)
