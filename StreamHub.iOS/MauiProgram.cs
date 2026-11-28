@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific;
 using StreamHub.Mobile;
+using Foundation;
 
 namespace StreamHub.iOS;
 
@@ -14,6 +15,7 @@ internal static class MauiProgram
         builder.UseMauiApp<App>();
         builder.Services.AddMauiBlazorWebView();
         builder.Services.AddLocalStreamHub(builder.Configuration, FileSystem.AppDataDirectory);
+        builder.Services.AddSingleton(new PersonalSeed(Path.Combine(NSBundle.MainBundle.BundlePath, "streamhub-personal.seed")));
         builder.Services.AddSingleton<IDeviceSecrets, KeychainSecrets>();
         return builder.Build();
     }

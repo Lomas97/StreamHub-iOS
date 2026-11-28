@@ -9,14 +9,23 @@ public interface IDeviceSecrets
     Task WriteAsync(string key, string value);
 }
 
-public sealed record LocalProfile(int Id, string Name, string Language = "es-ES", string Region = "ES");
+public sealed record LocalProfile(int Id, string Name, string Language = "es-ES", string Region = "ES",
+    string? AvatarKey = null, string? Avatar = null, bool KidProfile = false);
 public sealed record LocalTitle(string Type, int Id, string Name, string? Poster)
 {
     public static LocalTitle From(MediaSummary item, string fallback) => new(
         item.MediaType is "movie" or "tv" ? item.MediaType : fallback,
         item.Id, item.DisplayTitle, item.PosterPath);
 }
-public sealed record LocalPlayback(LocalTitle Title, int? Season, int? Episode, double Seconds, double Percent, DateTimeOffset Date);
+public sealed record LocalPlayback(LocalTitle Title, int? Season, int? Episode, double Seconds, double Percent, DateTimeOffset Date,
+    double? DurationSeconds = null, bool HiddenFromContinue = false);
+public sealed record LocalCollection(string Name, string? Description, List<LocalTitle> Items);
+public sealed record LocalProviderChoice(string Id, bool Enabled = true);
+public sealed record LocalPlaybackPreference(string? ProviderId = null, string? Language = null,
+    string? SubtitleLanguage = null, double Offset = 0);
+public sealed record LocalExperience(string? Audio = null, string? Subtitles = null, bool Television = false,
+    List<JsonElement>? Sections = null, bool SkipSegments = true);
+public sealed record LocalStatistics(int Sessions = 0, double EffectiveSeconds = 0, int Completed = 0);
 
 public sealed class LocalData
 {
@@ -25,24 +34,53 @@ public sealed class LocalData
     public Dictionary<int, List<LocalTitle>> Lists { get; set; } = [];
     public Dictionary<int, List<LocalPlayback>> History { get; set; } = [];
     public Dictionary<int, HashSet<string>> ExtraProviders { get; set; } = [];
+    public Dictionary<int, List<LocalTitle>> Favorites { get; set; } = [];
+    public Dictionary<int, List<LocalCollection>> Collections { get; set; } = [];
+    public Dictionary<int, List<LocalProviderChoice>> Providers { get; set; } = [];
+    public Dictionary<int, LocalExperience> Experience { get; set; } = [];
+    public Dictionary<string, LocalPlaybackPreference> PlaybackPreferences { get; set; } = [];
+    public Dictionary<int, LocalStatistics> Statistics { get; set; } = [];
+    public Dictionary<string, JsonElement> PreviousPreferences { get; set; } = [];
+    public Dictionary<string, JsonElement> Snapshot { get; set; } = [];
 }
 
 public sealed class LocalState(string directory)
 {
     private readonly SemaphoreSlim gate = new(1);
     private string PathToFile => Path.Combine(directory, "streamhub-mobile.json");
+    public bool Exists => File.Exists(PathToFile);
     public LocalData Data { get; private set; } = new();
     public LocalProfile Profile => Data.Profiles.First(profile => profile.Id == Data.ProfileId);
     public IReadOnlyList<LocalTitle> List => Data.Lists.GetValueOrDefault(Profile.Id) ?? [];
     public IReadOnlyList<LocalPlayback> Recent => Data.History.GetValueOrDefault(Profile.Id) ?? [];
+    public IReadOnlyList<LocalTitle> Favorites => Data.Favorites.GetValueOrDefault(Profile.Id) ?? [];
+    public IReadOnlyList<LocalCollection> Collections => Data.Collections.GetValueOrDefault(Profile.Id) ?? [];
+
+    private static readonly JsonSerializerOptions Json = JsonSerializerOptions.Web;
 
     public async Task LoadAsync()
     {
         if (!File.Exists(PathToFile)) return;
         await using var file = File.OpenRead(PathToFile);
-        Data = await JsonSerializer.DeserializeAsync<LocalData>(file) ?? new();
+        Data = await JsonSerializer.DeserializeAsync<LocalData>(file, Json) ?? new();
         if (Data.Profiles.Count == 0) Data.Profiles.Add(new(1, "Perfil"));
         if (!Data.Profiles.Any(profile => profile.Id == Data.ProfileId)) Data.ProfileId = Data.Profiles[0].Id;
+    }
+
+    public async Task ImportAsync(LocalData imported)
+    {
+        await gate.WaitAsync();
+        try
+        {
+            if (Exists) return;
+            if (imported.Profiles.Count == 0 || imported.Profiles.Any(profile => profile.Id <= 0) ||
+                imported.Profiles.Select(profile => profile.Id).Distinct().Count() != imported.Profiles.Count ||
+                imported.Profiles.All(profile => profile.Id != imported.ProfileId))
+                throw new InvalidDataException("La copia personal no contiene perfiles válidos.");
+            await SaveAsync(imported);
+            Data = imported;
+        }
+        finally { gate.Release(); }
     }
 
     public async Task ChangeAsync(Action<LocalData> edit)
@@ -50,14 +88,19 @@ public sealed class LocalState(string directory)
         await gate.WaitAsync();
         try
         {
-            Directory.CreateDirectory(directory);
             edit(Data);
-            var pending = PathToFile + ".writing";
-            await using (var file = File.Create(pending))
-                await JsonSerializer.SerializeAsync(file, Data);
-            File.Move(pending, PathToFile, overwrite: true);
+            await SaveAsync(Data);
         }
         finally { gate.Release(); }
+    }
+
+    private async Task SaveAsync(LocalData data)
+    {
+        Directory.CreateDirectory(directory);
+        var pending = PathToFile + ".writing";
+        await using (var file = File.Create(pending))
+            await JsonSerializer.SerializeAsync(file, data, Json);
+        File.Move(pending, PathToFile, overwrite: true);
     }
 
     public Task ToggleAsync(LocalTitle title)
@@ -73,9 +116,11 @@ public sealed class LocalState(string directory)
     public Task RecordAsync(int profile, LocalPlayback position) => ChangeAsync(data =>
     {
         if (!data.History.TryGetValue(profile, out var list)) data.History[profile] = list = [];
+        var existing = list.FirstOrDefault(item => item.Title.Type == position.Title.Type && item.Title.Id == position.Title.Id &&
+            item.Season == position.Season && item.Episode == position.Episode);
+        if (existing is { Percent: >= 100 } && position.Percent < 100) return;
         list.RemoveAll(item => item.Title.Type == position.Title.Type && item.Title.Id == position.Title.Id &&
             item.Season == position.Season && item.Episode == position.Episode);
         list.Insert(0, position);
-        if (list.Count > 200) list.RemoveAt(200);
     });
 }

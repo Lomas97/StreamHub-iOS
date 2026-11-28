@@ -2,24 +2,45 @@
 @inject ITmdbClient Catalog
 @inject LocalState State
 @inject IDeviceSecrets Secrets
+@inject PersonalSeed Seed
 @inject IConfiguration Configuration
 @inject MobileSources Sources
 @inject SubDlClient SubDl
 @inject OpenSubtitlesClient OpenSubs
 @inject IJSRuntime JS
 
+@if (importRequired)
+{
+    <main class="mobile-main">
+        <h1>Tu copia de StreamHub</h1>
+        <section class="mobile-panel">
+            <p>Desbloquea la copia personal incluida en la app. Solo se importa al configurar StreamHub por primera vez.</p>
+            <form @onsubmit="ImportAsync" @onsubmit:preventDefault>
+                <label>Clave de la copia <input class="campo" type="password" autocomplete="off" @bind="seedKey" /></label>
+                <button class="btn-tv primario" disabled="@importing">@(importing ? "Importando…" : "Importar mi copia")</button>
+            </form>
+            @if (notice is not null) { <p role="status">@notice</p> }
+        </section>
+    </main>
+}
+else
+{
 <header class="mobile-header">
     <button type="button" class="mobile-brand" @onclick="HomeAsync" aria-label="Inicio">
         <img src="_content/StreamHub.Mobile/streamhub.svg" alt="" /><MonthlyBrand />
     </button>
-    <button type="button" class="btn-tv sutil" @onclick="ShowSettings">@State.Profile.Name</button>
+    <button type="button" class="btn-tv sutil mobile-profile" @onclick="ShowSettings">
+        @if (State.Profile.Avatar is { Length: > 0 } avatar) { <img src="@avatar" alt="" /> }
+        @State.Profile.Name
+    </button>
 </header>
 <nav class="mobile-nav" aria-label="Navegación">
     <button type="button" @onclick="HomeAsync">Inicio</button>
     <button type="button" @onclick='() => ExploreAsync("movie")'>Películas</button>
     <button type="button" @onclick='() => ExploreAsync("tv")'>Series</button>
-    <button type="button" @onclick='() => Switch("list")'>Mi lista</button>
-    <button type="button" @onclick='() => Switch("history")'>Historial</button>
+    <button type="button" @onclick='() => OpenLibraryAsync("list")'>Mi lista</button>
+    <button type="button" @onclick='() => OpenLibraryAsync("history")'>Historial</button>
+    <button type="button" @onclick='() => Switch("stats")'>Estadísticas</button>
 </nav>
 <main class="mobile-main">
     <form class="mobile-search" @onsubmit="SearchAsync" @onsubmit:preventDefault>
@@ -57,7 +78,7 @@
             <summary>Proveedores opcionales</summary>
             @foreach (var provider in Sources.Optional)
             {
-                <label><input type="checkbox" checked="@(State.Data.ExtraProviders.GetValueOrDefault(State.Profile.Id)?.Contains(provider.Id) == true)"
+                <label><input type="checkbox" checked="@IsProviderEnabled(provider.Id)"
                     @onchange="args => ToggleProviderAsync(provider.Id, args.Value is true)" /> @provider.Name</label>
             }
         </details>
@@ -68,6 +89,7 @@
         <h1>@title.Name</h1>
         <div class="mobile-actions">
             <button class="btn-tv sutil" @onclick="() => State.ToggleAsync(title)">@(State.List.Any(item => item.Type == title.Type && item.Id == title.Id) ? "Quitar de mi lista" : "+ Mi lista")</button>
+            <button class="btn-tv sutil" @onclick="() => ToggleFavoriteAsync(title)">@(State.Favorites.Any(item => item.Type == title.Type && item.Id == title.Id) ? "Quitar favorito" : "Favorito")</button>
             @if (detailType == "movie") { <button class="btn-tv primario" @onclick="PlayAsync">Reproducir</button> }
         </div>
         @if (detailType == "tv")
@@ -84,7 +106,7 @@
         }
         @if (source is not null)
         {
-            var position = State.Recent.FirstOrDefault(item => item.Title.Type == title.Type && item.Title.Id == title.Id &&
+            var position = State.Recent.FirstOrDefault(item => item.Percent < 100 && item.Title.Type == title.Type && item.Title.Id == title.Id &&
                 item.Season == playingEpisode?.Season && item.Episode == playingEpisode?.Number);
             <section class="inline-playback mobile-player" @ref="player" @key="session" data-playback-session="@session"
                 data-playback-title="@title.Name" data-playback-tmdb="@title.Id" data-playback-type="@title.Type"
@@ -103,15 +125,15 @@
                         var hls = source.Format == StreamType.Hls || source.Url!.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
                         <video controls playsinline autoplay preload="metadata" src="@(hls ? null : source.Url)"
                             data-hls-url="@(hls ? source.Url!.AbsoluteUri : null)">
-                            @if (subtitles.Count > 0) { <track kind="subtitles" label="Español" srclang="es" default src="@SubDlClient.WebVttUrl(subtitles, 0)" /> }
+                            @if (subtitles.Count > 0) { <track kind="subtitles" label="Subtítulos" srclang="@SubtitleLookupLanguage" default src="@SubDlClient.WebVttUrl(subtitles, subtitleOffset)" /> }
                         </video>
                     }
                     else
                     {
                         <iframe src="@source.Url" title="Reproductor" sandbox="allow-scripts allow-same-origin"
                             allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen
-                            data-vidrift="@(source.SourceId == VidRiftSource.ProviderId ? "true" : null)" data-playback-language="en-US"
-                            data-original-language="@detail.OriginalLanguage" data-subtitle-language="@(detail.OriginalLanguage == "es" ? "off" : "es")"></iframe>
+                            data-vidrift="@(source.SourceId == VidRiftSource.ProviderId ? "true" : null)" data-playback-language="@preferredAudio"
+                            data-original-language="@detail.OriginalLanguage" data-subtitle-language="@preferredSubtitle"></iframe>
                         @if (source.SourceId == VidRiftSource.ProviderId && subtitles.Count > 0)
                         {
                             <div class="subdl-captions" data-subdl-cues="@System.Text.Json.JsonSerializer.Serialize(subtitles, System.Text.Json.JsonSerializerOptions.Web)"><span></span></div>
@@ -132,7 +154,11 @@
                         <label hidden>Versión <select data-vidrift-field="source"></select></label>
                         <label hidden>Servidor <select data-vidrift-field="server"></select></label>
                         <p data-vidrift-status role="status"></p>
-                        @if (subtitles.Count > 0) { <label><input type="checkbox" checked data-subdl-enabled data-local-subtitles="true" /> Subtítulos de StreamHub</label> }
+                        @if (subtitles.Count > 0)
+                        {
+                            <label><input type="checkbox" checked data-subdl-enabled data-local-subtitles="true" /> Subtítulos de StreamHub</label>
+                            <input type="hidden" data-subtitle-offset value="@subtitleOffset.ToString(CultureInfo.InvariantCulture)" />
+                        }
                     </div>
                 }
             </section>
@@ -143,6 +169,17 @@
             <h2>Dónde ver</h2>
             <p>@string.Join(" · ", (watchProviders.Flatrate ?? []).Select(item => item.ProviderName))</p>
         }
+    }
+    else if (view == "stats")
+    {
+        var totals = State.Data.Statistics.GetValueOrDefault(State.Profile.Id) ?? new();
+        <h1>Estadísticas</h1>
+        <dl class="mobile-panel">
+            <dt>Películas vistas</dt><dd>@State.Recent.Count(item => item.Title.Type == "movie" && item.Percent >= 100)</dd>
+            <dt>Episodios vistos</dt><dd>@State.Recent.Count(item => item.Title.Type == "tv" && item.Percent >= 100)</dd>
+            <dt>Sesiones importadas</dt><dd>@totals.Sessions</dd>
+            <dt>Tiempo visto en sesiones importadas</dt><dd>@($"{totals.EffectiveSeconds / 3600:0.0} h")</dd>
+        </dl>
     }
     else
     {
@@ -158,7 +195,8 @@
         }
         else
         {
-            @if (view == "home" && State.Recent.FirstOrDefault(item => item.Percent < 100) is { } next)
+            @if (view == "home" && ShowContinue &&
+                State.Recent.FirstOrDefault(item => item.Percent < 100 && item.Percent > 0 && !item.HiddenFromContinue) is { } next)
             {
                 <button class="btn-tv sutil" @onclick="() => OpenAsync(next.Title, next.Season, next.Episode)">Continuar viendo · @next.Title.Name</button>
             }
@@ -172,6 +210,20 @@
                     </button>
                 }
             </div>
+            @if (view == "list")
+            {
+                <h2>Favoritos</h2>
+                @foreach (var item in State.Favorites) { <button type="button" class="mobile-history" @onclick="() => OpenAsync(item)">@item.Name</button> }
+                @foreach (var list in State.Collections)
+                {
+                    <details class="mobile-panel">
+                        <summary>@list.Name</summary>
+                        @if (list.Description is not null) { <p>@list.Description</p> }
+                        @foreach (var item in list.Items) { <button type="button" class="mobile-history" @onclick="() => OpenAsync(item)">@item.Name</button> }
+                    </details>
+                }
+            }
         }
     }
 </main>
+}

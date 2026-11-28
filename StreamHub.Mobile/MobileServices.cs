@@ -61,10 +61,15 @@ internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers)
     public IEnumerable<IMediaSourceProvider> Optional => providers.Where(provider => !provider.EnabledByDefault);
 
     public async Task<(PlaybackSource[] Sources, string[] Failures)> ResolveAsync(
-        SourceQuery query, SourceEpisode? episode, IReadOnlySet<string>? extra, CancellationToken ct)
+        SourceQuery query, SourceEpisode? episode, IReadOnlySet<string>? extra,
+        IReadOnlyList<LocalProviderChoice>? choices, CancellationToken ct)
     {
+        var order = (choices ?? []).Select((choice, index) => (choice, index)).DistinctBy(item => item.choice.Id)
+            .ToDictionary(item => item.choice.Id);
         var result = await Task.WhenAll(providers
-            .Where(item => item.Supports(query.MediaType) && (item.EnabledByDefault || extra?.Contains(item.Id) == true))
+            .Where(item => item.Supports(query.MediaType) && (order.TryGetValue(item.Id, out var entry)
+                ? entry.choice.Enabled : item.EnabledByDefault || extra?.Contains(item.Id) == true))
+            .OrderBy(item => order.TryGetValue(item.Id, out var entry) ? entry.index : int.MaxValue)
             .Select(async item =>
             {
                 try

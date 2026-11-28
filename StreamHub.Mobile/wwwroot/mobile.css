@@ -9,6 +9,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .mobile-brand, .mobile-nav button { background: none; border: 0; padding: .35rem; }
 .mobile-brand { display: flex; align-items: center; gap: .45rem; font-size: 1.2rem; font-weight: 800; }
 .mobile-brand img { width: 1.8rem; height: 1.8rem; }
+.mobile-profile { display: inline-flex; gap: .5rem; align-items: center; }
+.mobile-profile img { width: 1.8rem; height: 1.8rem; border-radius: 50%; object-fit: cover; }
 .mobile-nav { display: flex; flex-wrap: wrap; gap: .25rem .6rem; border-bottom: 1px solid #ffffff24; }
 .mobile-main { max-width: 72rem; margin: auto; }
 .mobile-main h1 { font-size: clamp(1.55rem, 5vw, 2.25rem); }

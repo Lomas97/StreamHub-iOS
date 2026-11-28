@@ -11,6 +11,9 @@ public sealed partial class Main
     private string view = "home", heading = "Inicio", search = "", detailType = "movie";
     private string profileName = "", language = "es-ES", region = "ES";
     private string tmdb = "", subdl = "", openKey = "", openToken = "";
+    private string preferredAudio = "en-US", preferredSubtitle = "es", seedKey = "";
+    private double subtitleOffset;
+    private bool importRequired, importing;
     private string? notice;
     private IReadOnlyList<LocalTitle> titles = [];
     private MediaDetail? detail;
@@ -27,26 +30,69 @@ public sealed partial class Main
     private bool registerPlayer;
     private DotNetObjectReference<Main>? callback;
     private CancellationTokenSource? operation;
+    private string SubtitleLookupLanguage => preferredSubtitle == "off" ? "es" : preferredSubtitle;
+    private bool ShowContinue => State.Data.Experience.GetValueOrDefault(State.Profile.Id)?.Sections?.Any(item =>
+        item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out var id) && id.GetString() == "continue" &&
+        item.TryGetProperty("visible", out var visible) && visible.ValueKind == JsonValueKind.False) != true;
 
     protected override async Task OnInitializedAsync()
     {
         try
         {
             await State.LoadAsync();
-            foreach (var key in MobileServices.Keys)
-                Configuration[key] = await Secrets.ReadAsync(key);
-            if (string.IsNullOrEmpty(Configuration[MobileServices.TmdbKey]))
+            if (!State.Exists && Seed.Available)
             {
-                ShowSettings();
-                notice = "Introduce el token de lectura de TMDB para activar el catálogo.";
+                importRequired = true;
+                return;
             }
-            else await HomeAsync();
+            await InitializeCatalogAsync();
         }
         catch (Exception ex)
         {
             ShowSettings();
             notice = ex is IOException or JsonException ? "No se pudieron leer los datos guardados de StreamHub." :
                 "No se pudieron leer las claves del iPhone.";
+        }
+    }
+
+    private async Task InitializeCatalogAsync()
+    {
+        foreach (var key in MobileServices.Keys)
+            Configuration[key] = await Secrets.ReadAsync(key);
+        if (string.IsNullOrEmpty(Configuration[MobileServices.TmdbKey]))
+        {
+            ShowSettings();
+            notice = "Introduce el token de lectura de TMDB para activar el catálogo.";
+        }
+        else await HomeAsync();
+    }
+
+    private async Task ImportAsync()
+    {
+        if (importing) return;
+        importing = true;
+        try
+        {
+            var imported = await Seed.ReadAsync(seedKey);
+            await State.ImportAsync(imported);
+            importRequired = false;
+            seedKey = "";
+        }
+        catch (Exception ex) when (ex is FormatException or System.Security.Cryptography.CryptographicException)
+        {
+            notice = "La clave de la copia personal no es correcta.";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException)
+        {
+            notice = "No se pudo validar o guardar la copia personal.";
+        }
+        finally { importing = false; }
+        if (importRequired) return;
+        try { await InitializeCatalogAsync(); }
+        catch (Exception)
+        {
+            ShowSettings();
+            notice = "Se importó la copia. No se pudieron leer las claves del iPhone.";
         }
     }
 
@@ -73,6 +119,48 @@ public sealed partial class Main
         operation?.Dispose();
         operation = new CancellationTokenSource();
         return operation.Token;
+    }
+
+    private async Task OpenLibraryAsync(string tab)
+    {
+        Switch(tab);
+        if (string.IsNullOrWhiteSpace(Configuration[MobileServices.TmdbKey])) return;
+        var ct = Start();
+        var profile = State.Profile;
+        var pending = State.List.Concat(State.Favorites).Concat(State.Recent.Select(item => item.Title))
+            .Concat(State.Collections.SelectMany(list => list.Items))
+            .Where(title => title.Name.EndsWith($" #{title.Id}", StringComparison.Ordinal))
+            .DistinctBy(title => (title.Type, title.Id)).ToArray();
+        if (pending.Length == 0) return;
+        var updated = new System.Collections.Concurrent.ConcurrentDictionary<(string, int), LocalTitle>();
+        try
+        {
+            await Parallel.ForEachAsync(pending, new ParallelOptions
+            {
+                MaxDegreeOfParallelism = 4,
+                CancellationToken = ct
+            }, async (title, token) =>
+            {
+                try
+                {
+                    var detail = await Catalog.GetDetailAsync(title.Type, title.Id, profile.Language, token);
+                    if (detail?.Id == title.Id) updated[(title.Type, title.Id)] = LocalTitle.From(detail, title.Type);
+                }
+                catch (TmdbException) { }
+            });
+            if (updated.IsEmpty || ct.IsCancellationRequested) return;
+            LocalTitle Update(LocalTitle title) => updated.GetValueOrDefault((title.Type, title.Id), title);
+            await State.ChangeAsync(data =>
+            {
+                if (data.Lists.TryGetValue(profile.Id, out var list)) data.Lists[profile.Id] = list.Select(Update).ToList();
+                if (data.Favorites.TryGetValue(profile.Id, out var favorites)) data.Favorites[profile.Id] = favorites.Select(Update).ToList();
+                if (data.History.TryGetValue(profile.Id, out var history))
+                    data.History[profile.Id] = history.Select(item => item with { Title = Update(item.Title) }).ToList();
+                if (data.Collections.TryGetValue(profile.Id, out var collections))
+                    data.Collections[profile.Id] = collections.Select(list => list with { Items = list.Items.Select(Update).ToList() }).ToList();
+            });
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
     private void ResetPlayer()
@@ -197,7 +285,7 @@ public sealed partial class Main
     }
 
     private SourceQuery PlaybackQuery() => new(detail!.DisplayTitle, detail.OriginalTitle ?? detail.OriginalName,
-        detail.DisplayDate?.Split('-')[0], detailType, "en-US", detail.OriginalLanguage,
+        detail.DisplayDate?.Split('-')[0], detailType, preferredAudio, detail.OriginalLanguage,
         detail.Id, detail.ImdbId ?? detail.ExternalIds?.ImdbId);
 
     private async Task PlayAsync()
@@ -207,12 +295,19 @@ public sealed partial class Main
         ResetPlayer();
         notice = "Buscando vídeo…";
         playingEpisode = detailType == "tv" ? new(season, episode) : null;
+        var experience = State.Data.Experience.GetValueOrDefault(State.Profile.Id);
+        var saved = State.Data.PlaybackPreferences.GetValueOrDefault($"{State.Profile.Id}:{detailType}:{detail.Id}");
+        preferredAudio = saved?.Language ?? experience?.Audio ?? "en-US";
+        preferredSubtitle = saved?.SubtitleLanguage ?? experience?.Subtitles ?? (detail.OriginalLanguage == "es" ? "off" : "es");
+        subtitleOffset = saved?.Offset ?? 0;
         try
         {
             var result = await Sources.ResolveAsync(PlaybackQuery(), playingEpisode,
-                State.Data.ExtraProviders.GetValueOrDefault(State.Profile.Id), ct);
+                State.Data.ExtraProviders.GetValueOrDefault(State.Profile.Id),
+                State.Data.Providers.GetValueOrDefault(State.Profile.Id), ct);
             ct.ThrowIfCancellationRequested();
-            options = result.Sources;
+            options = result.Sources.OrderByDescending(item => saved?.ProviderId is not null && item.SourceId == saved.ProviderId)
+                .ThenByDescending(item => item.LanguageCode == preferredAudio).ToArray();
             if (options.Length > 0)
             {
                 Select(0);
@@ -242,16 +337,16 @@ public sealed partial class Main
     private async Task LoadSubtitlesAsync()
     {
         var ct = Start();
-        notice = "Buscando subtítulos en español…";
+        notice = "Buscando subtítulos…";
         var query = PlaybackQuery();
         try
         {
             IReadOnlyList<SubtitleCue> found = [];
             if (SubDl.Enabled)
-                found = await SubDl.FindAsync(query, playingEpisode, ct);
+                found = await SubDl.FindAsync(query, playingEpisode, ct, SubtitleLookupLanguage);
             if (found.Count == 0 && OpenSubs.Enabled)
             {
-                var results = await OpenSubs.SearchAsync(query, playingEpisode, "es", ct);
+                var results = await OpenSubs.SearchAsync(query, playingEpisode, SubtitleLookupLanguage, ct);
                 if (results.FirstOrDefault() is { } match) found = await OpenSubs.DownloadAsync(match, ct);
             }
             ct.ThrowIfCancellationRequested();
@@ -275,7 +370,7 @@ public sealed partial class Main
         var date = DateTimeOffset.UtcNow;
         await State.RecordAsync(State.Profile.Id, new(LocalTitle.From(detail, detailType), playingEpisode?.Season,
             playingEpisode?.Number, seconds is { } value && double.IsFinite(value) ? Math.Max(0, value) : 0,
-            ended ? 100 : Math.Clamp(percent, 0, 99.9), date));
+            ended ? 100 : Math.Clamp(percent, 0, 99.9), date, duration));
     }
 
     private void ShowSettings()
@@ -299,7 +394,7 @@ public sealed partial class Main
         var name = profileName.Trim();
         var code = region.Trim().ToUpperInvariant();
         if (index >= 0 && name.Length > 0 && code.Length == 2 && code.All(char.IsAsciiLetter))
-            data.Profiles[index] = new(data.ProfileId, name, language, code);
+            data.Profiles[index] = data.Profiles[index] with { Name = name, Language = language, Region = code };
     });
 
     private async Task AddProfileAsync()
@@ -315,10 +410,22 @@ public sealed partial class Main
 
     private Task ToggleProviderAsync(string id, bool enabled) => State.ChangeAsync(data =>
     {
+        if (data.Providers.GetValueOrDefault(data.ProfileId) is { } choices)
+            choices.RemoveAll(provider => provider.Id == id);
         if (!data.ExtraProviders.TryGetValue(data.ProfileId, out var providers))
             data.ExtraProviders[data.ProfileId] = providers = [];
         if (enabled) providers.Add(id);
         else providers.Remove(id);
+    });
+
+    private bool IsProviderEnabled(string id) =>
+        State.Data.Providers.GetValueOrDefault(State.Profile.Id)?.FirstOrDefault(item => item.Id == id)?.Enabled ??
+        (State.Data.ExtraProviders.GetValueOrDefault(State.Profile.Id)?.Contains(id) == true);
+
+    private Task ToggleFavoriteAsync(LocalTitle title) => State.ChangeAsync(data =>
+    {
+        if (!data.Favorites.TryGetValue(data.ProfileId, out var favorites)) data.Favorites[data.ProfileId] = favorites = [];
+        if (favorites.RemoveAll(item => item.Type == title.Type && item.Id == title.Id) == 0) favorites.Insert(0, title);
     });
 
     private async Task SaveKeysAsync()
