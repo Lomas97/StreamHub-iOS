@@ -1,0 +1,41 @@
+name: StreamHub iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ios-ipa.yml'
+      - 'mobile/ios/**'
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare Xcode and XcodeGen
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          if ! command -v xcodegen >/dev/null; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Build and validate unsigned iPhone IPA
+        run: bash mobile/ios/package-ipa.sh "${{ runner.temp }}/StreamHub.ipa"
+
+      - name: Upload StreamHub.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: StreamHub-iOS
+          path: ${{ runner.temp }}/StreamHub.ipa
+          if-no-files-found: error
+          retention-days: 30
