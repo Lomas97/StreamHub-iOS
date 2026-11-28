@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific;
 using StreamHub.Mobile;
 using Foundation;
+using WebKit;
 
 namespace StreamHub.iOS;
 
@@ -37,6 +38,8 @@ internal sealed class KeychainSecrets : IDeviceSecrets
 
 internal sealed class App : Microsoft.Maui.Controls.Application
 {
+    private PlayerNavigationDelegate? playerNavigation;
+
     protected override Window CreateWindow(IActivationState? activationState)
     {
         var browser = new BlazorWebView { HostPage = "wwwroot/index.html" };
@@ -46,8 +49,49 @@ internal sealed class App : Microsoft.Maui.Controls.Application
             args.Configuration.AllowsInlineMediaPlayback = true;
             args.Configuration.AllowsAirPlayForMediaPlayback = true;
         };
+        browser.BlazorWebViewInitialized += (_, args) =>
+        {
+            // MAUI installs its delegate after the initialized callback.
+            var webView = args.WebView;
+            browser.Dispatcher.Dispatch(() =>
+            {
+                if (webView.NavigationDelegate is not WKNavigationDelegate original) return;
+                playerNavigation = new PlayerNavigationDelegate(original);
+                webView.NavigationDelegate = playerNavigation;
+            });
+        };
         var page = new ContentPage { Content = browser };
         page.On<Microsoft.Maui.Controls.PlatformConfiguration.iOS>().SetUseSafeArea(true);
         return new Window(page);
     }
+}
+
+internal sealed class PlayerNavigationDelegate(WKNavigationDelegate original) : WKNavigationDelegate
+{
+    public override void DecidePolicy(WKWebView webView, WKNavigationAction action, Action<WKNavigationActionPolicy> decide)
+    {
+        var target = action.TargetFrame;
+        var scheme = action.Request.Url?.Scheme;
+        if (target is { MainFrame: true } && scheme == "app")
+        {
+            original.DecidePolicy(webView, action, decide);
+            return;
+        }
+        // Keep playback frames in StreamHub and discard popups and external top-level navigations.
+        decide(target is { MainFrame: false } && scheme is "https" or "about" or "blob"
+            ? WKNavigationActionPolicy.Allow : WKNavigationActionPolicy.Cancel);
+    }
+
+    public override void DidStartProvisionalNavigation(WKWebView view, WKNavigation navigation) =>
+        original.DidStartProvisionalNavigation(view, navigation);
+    public override void DidReceiveServerRedirectForProvisionalNavigation(WKWebView view, WKNavigation navigation) =>
+        original.DidReceiveServerRedirectForProvisionalNavigation(view, navigation);
+    public override void DidCommitNavigation(WKWebView view, WKNavigation navigation) =>
+        original.DidCommitNavigation(view, navigation);
+    public override void DidFinishNavigation(WKWebView view, WKNavigation navigation) =>
+        original.DidFinishNavigation(view, navigation);
+    public override void DidFailNavigation(WKWebView view, WKNavigation navigation, NSError error) =>
+        original.DidFailNavigation(view, navigation, error);
+    public override void DidFailProvisionalNavigation(WKWebView view, WKNavigation navigation, NSError error) =>
+        original.DidFailProvisionalNavigation(view, navigation, error);
 }
