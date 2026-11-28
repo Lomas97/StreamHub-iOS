@@ -6,6 +6,11 @@ using StreamHub.Services;
 
 namespace StreamHub.Mobile;
 
+public interface IProviderPlayer
+{
+    Task OpenAsync(Uri url, string title);
+}
+
 public static class MobileServices
 {
     internal const string TmdbKey = "Tmdb:ApiToken";

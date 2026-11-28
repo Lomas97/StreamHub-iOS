@@ -10,13 +10,14 @@
     <Nullable>enable</Nullable>
     <ApplicationTitle>StreamHub</ApplicationTitle>
     <ApplicationId>app.streamhub.mobile</ApplicationId>
-    <ApplicationDisplayVersion>2.2</ApplicationDisplayVersion>
-    <ApplicationVersion>4</ApplicationVersion>
+    <ApplicationDisplayVersion>2.3</ApplicationDisplayVersion>
+    <ApplicationVersion>5</ApplicationVersion>
     <SupportedOSPlatformVersion>16.0</SupportedOSPlatformVersion>
     <MtouchLink>None</MtouchLink>
     <UseInterpreter>true</UseInterpreter>
   </PropertyGroup>
   <ItemGroup>
+    <MauiIcon Include="../StreamHub/wwwroot/streamhub.svg" Color="#10151d" BaseSize="192,192" />
     <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.0" />
     <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="10.0.0" />
     <ProjectReference Include="../StreamHub.Mobile/StreamHub.Mobile.csproj" />

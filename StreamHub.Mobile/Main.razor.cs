@@ -320,6 +320,7 @@ public sealed partial class Main
             {
                 Select(0);
                 notice = null;
+                await OpenProviderAsync();
             }
             else
                 notice = result.Failures.Length == 0 ? "Los proveedores no encontraron vídeo." :
@@ -333,13 +334,23 @@ public sealed partial class Main
         sourceIndex = index;
         source = options[index];
         session = Guid.NewGuid().ToString("N");
-        registerPlayer = true;
+        registerPlayer = source.Mode == PlaybackMode.Direct;
     }
 
-    private void ChangeSource(ChangeEventArgs args)
+    private async Task OpenProviderAsync()
+    {
+        if (source is not { Mode: PlaybackMode.Embed, Url: { } url } embed) return;
+        try { await ProviderPlayer.OpenAsync(url, embed.Provider); }
+        catch (InvalidOperationException) { notice = "No se pudo abrir la vista del proveedor."; }
+    }
+
+    private async Task ChangeSource(ChangeEventArgs args)
     {
         if (int.TryParse(args.Value?.ToString(), out var index) && index >= 0 && index < options.Length)
+        {
             Select(index);
+            await OpenProviderAsync();
+        }
     }
 
     private async Task LoadSubtitlesAsync()

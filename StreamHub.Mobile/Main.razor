@@ -4,6 +4,7 @@
 @inject IDeviceSecrets Secrets
 @inject PersonalSeed Seed
 @inject IConfiguration Configuration
+@inject IProviderPlayer ProviderPlayer
 @inject MobileSources Sources
 @inject SubDlClient SubDl
 @inject OpenSubtitlesClient OpenSubs
@@ -130,37 +131,15 @@ else
                     }
                     else
                     {
-                        <iframe src="@source.Url" title="Reproductor" sandbox="allow-scripts allow-same-origin"
-                            allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen
-                            data-vidrift="@(source.SourceId == VidRiftSource.ProviderId ? "true" : null)" data-playback-language="@preferredAudio"
-                            data-original-language="@detail.OriginalLanguage" data-subtitle-language="@preferredSubtitle"></iframe>
-                        @if (source.SourceId == VidRiftSource.ProviderId && subtitles.Count > 0)
-                        {
-                            <div class="subdl-captions" data-subdl-cues="@System.Text.Json.JsonSerializer.Serialize(subtitles, System.Text.Json.JsonSerializerOptions.Web)"><span></span></div>
-                        }
+                        <button type="button" class="btn-tv primario" @onclick="OpenProviderAsync">Abrir reproductor de @source.Provider</button>
                     }
                 </div>
                 <div class="mobile-actions">
                     <button type="button" class="btn-tv sutil" data-airplay hidden>AirPlay</button>
-                    @if (source.Mode == PlaybackMode.Direct || source.SourceId == VidRiftSource.ProviderId)
+                    @if (source.Mode == PlaybackMode.Direct)
                     { <button class="btn-tv sutil" @onclick="LoadSubtitlesAsync">Buscar subtítulos</button> }
                     <button class="btn-tv sutil" @onclick="MarkSeenAsync">Marcar visto</button>
                 </div>
-                @if (source.SourceId == VidRiftSource.ProviderId)
-                {
-                    <div class="mobile-fields" data-vidrift-controls>
-                        <label hidden>Audio <select data-vidrift-field="audio"></select></label>
-                        <label hidden>Subtítulos <select data-vidrift-field="subtitle"></select></label>
-                        <label hidden>Versión <select data-vidrift-field="source"></select></label>
-                        <label hidden>Servidor <select data-vidrift-field="server"></select></label>
-                        <p data-vidrift-status role="status"></p>
-                        @if (subtitles.Count > 0)
-                        {
-                            <label><input type="checkbox" checked data-subdl-enabled data-local-subtitles="true" /> Subtítulos de StreamHub</label>
-                            <input type="hidden" data-subtitle-offset value="@subtitleOffset.ToString(CultureInfo.InvariantCulture)" />
-                        }
-                    </div>
-                }
             </section>
         }
         @if (!string.IsNullOrWhiteSpace(detail.Overview)) { <p>@detail.Overview</p> }

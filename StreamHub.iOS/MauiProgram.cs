@@ -20,6 +20,7 @@ internal static class MauiProgram
         builder.Services.AddSingleton(new PersonalSeed(Path.Combine(bundle, "streamhub-personal.seed"),
             Path.Combine(bundle, "streamhub-credentials.seed")));
         builder.Services.AddSingleton<IDeviceSecrets, KeychainSecrets>();
+        builder.Services.AddSingleton<IProviderPlayer, ProviderPlayer>();
         return builder.Build();
     }
 }
