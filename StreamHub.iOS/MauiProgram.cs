@@ -31,7 +31,7 @@ internal sealed class KeychainSecrets : IDeviceSecrets
     }
 }
 
-internal sealed class App : Application
+internal sealed class App : Microsoft.Maui.Controls.Application
 {
     protected override Window CreateWindow(IActivationState? activationState)
     {
