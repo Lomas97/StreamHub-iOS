@@ -12,7 +12,7 @@ public static class MobileServices
     internal const string SubDlKey = "SubDL:ApiKey";
     internal const string OpenKey = "OpenSubtitles:ApiKey";
     internal const string OpenToken = "OpenSubtitles:Token";
-    internal static readonly string[] Keys = [TmdbKey, SubDlKey, OpenKey, OpenToken];
+    internal static readonly string[] Keys = [TmdbKey, SubDlKey, OpenKey, OpenToken, "OpenSubtitles:Username", "OpenSubtitles:Password"];
 
     public static void AddLocalStreamHub(this IServiceCollection services, IConfiguration configuration, string dataDirectory)
     {

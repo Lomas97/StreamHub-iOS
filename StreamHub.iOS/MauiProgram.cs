@@ -15,7 +15,9 @@ internal static class MauiProgram
         builder.UseMauiApp<App>();
         builder.Services.AddMauiBlazorWebView();
         builder.Services.AddLocalStreamHub(builder.Configuration, FileSystem.AppDataDirectory);
-        builder.Services.AddSingleton(new PersonalSeed(Path.Combine(NSBundle.MainBundle.BundlePath, "streamhub-personal.seed")));
+        var bundle = NSBundle.MainBundle.BundlePath;
+        builder.Services.AddSingleton(new PersonalSeed(Path.Combine(bundle, "streamhub-personal.seed"),
+            Path.Combine(bundle, "streamhub-credentials.seed")));
         builder.Services.AddSingleton<IDeviceSecrets, KeychainSecrets>();
         return builder.Build();
     }

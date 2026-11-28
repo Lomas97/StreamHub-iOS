@@ -14,7 +14,7 @@
     <main class="mobile-main">
         <h1>Tu copia de StreamHub</h1>
         <section class="mobile-panel">
-            <p>Desbloquea la copia personal incluida en la app. Solo se importa al configurar StreamHub por primera vez.</p>
+            <p>Desbloquea tu copia para recuperar la biblioteca y las claves compatibles. StreamHub conserva lo que ya tienes en este iPhone.</p>
             <form @onsubmit="ImportAsync" @onsubmit:preventDefault>
                 <label>Clave de la copia <input class="campo" type="password" autocomplete="off" @bind="seedKey" /></label>
                 <button class="btn-tv primario" disabled="@importing">@(importing ? "Importando…" : "Importar mi copia")</button>

@@ -40,7 +40,7 @@ public sealed partial class Main
         try
         {
             await State.LoadAsync();
-            if (!State.Exists && Seed.Available)
+            if ((!State.Exists && Seed.Available) || await Seed.CredentialsPendingAsync(Secrets))
             {
                 importRequired = true;
                 return;
@@ -73,8 +73,12 @@ public sealed partial class Main
         importing = true;
         try
         {
-            var imported = await Seed.ReadAsync(seedKey);
-            await State.ImportAsync(imported);
+            if (!State.Exists && Seed.Available)
+            {
+                var imported = await Seed.ReadAsync(seedKey);
+                await State.ImportAsync(imported);
+            }
+            await Seed.RestoreCredentialsAsync(seedKey, Secrets);
             importRequired = false;
             seedKey = "";
         }
@@ -85,6 +89,10 @@ public sealed partial class Main
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException)
         {
             notice = "No se pudo validar o guardar la copia personal.";
+        }
+        catch (Exception)
+        {
+            notice = "El llavero no pudo completar la restauración. Vuelve a intentarlo.";
         }
         finally { importing = false; }
         if (importRequired) return;
