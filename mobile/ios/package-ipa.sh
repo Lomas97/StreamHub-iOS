@@ -44,7 +44,19 @@ fi
 
 mkdir -p "$work/Payload" "$(dirname "$output")"
 ditto "$app" "$work/Payload/StreamHub.app"
-ditto -c -k --norsrc --keepParent "$work/Payload" "$output"
+python3 - "$work" "$output" <<'PY'
+import pathlib
+import sys
+import zipfile
+
+work = pathlib.Path(sys.argv[1])
+with zipfile.ZipFile(sys.argv[2], "w", compression=zipfile.ZIP_DEFLATED) as ipa:
+    for entry in sorted((work / "Payload").rglob("*")):
+        # Some Sideloadly versions hash the raw ZIP entry while signing Info.plist.
+        method = zipfile.ZIP_STORED if entry.name == "Info.plist" else None
+        ipa.write(entry, entry.relative_to(work).as_posix(), compress_type=method)
+    assert ipa.getinfo("Payload/StreamHub.app/Info.plist").compress_type == zipfile.ZIP_STORED
+PY
 unzip -tq "$output"
 unzip -p "$output" 'Payload/StreamHub.app/Info.plist' >/dev/null
 unzip -p "$output" "Payload/StreamHub.app/$executable" >/dev/null
