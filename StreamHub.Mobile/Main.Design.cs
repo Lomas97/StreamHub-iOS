@@ -25,9 +25,26 @@ public sealed partial class Main
     private IEnumerable<LocalPlayback> Continuing => State.Recent
         .Where(item => item.Percent is > 0 and < 100 && !item.HiddenFromContinue)
         .DistinctBy(item => (item.Title.Type, item.Title.Id)).Take(10);
-    private IReadOnlyList<string> SearchHistory => State.Data.Searches.GetValueOrDefault(State.Profile.Id) ?? [];
-    private string ActiveTab => view is "movie" or "tv" or "search" or "space" ? view :
-        view is "settings" or "list" or "history" or "calendar" ? "space" : view is "detail" or "person" ? returnView : "home";
+    private IReadOnlyList<string> SearchHistory
+    {
+        get
+        {
+            if (State.Data.Searches.TryGetValue(State.Profile.Id, out var history)) return history;
+            var key = $"streamhub.searchHistory.{State.Profile.Id}";
+            return State.Data.PreviousPreferences.TryGetValue(key, out var previous) && previous.ValueKind == JsonValueKind.Array
+                ? [.. previous.EnumerateArray().Where(term => term.ValueKind == JsonValueKind.String)
+                    .Select(term => term.GetString()!).Where(term => !string.IsNullOrWhiteSpace(term)).Take(8)]
+                : [];
+        }
+    }
+    private string ActiveTab => (view is "detail" or "person" ? returnView : view) switch
+    {
+        "movie" => "movie",
+        "tv" => "tv",
+        "search" => "search",
+        "space" or "settings" or "list" or "history" or "calendar" => "space",
+        _ => "home"
+    };
     private string ProfileInitial => State.Profile.Name.Trim().FirstOrDefault().ToString().ToUpperInvariant();
     private string SearchTitle => searchFilter switch { "movie" => "Películas", "tv" => "Series", "person" => "Personas", _ => "Todo" };
     private static readonly (string Id, string Label)[] SearchKinds = [("", "Todo"), ("movie", "Películas"), ("tv", "Series"), ("person", "Personas")];
@@ -260,9 +277,10 @@ public sealed partial class Main
     {
         var term = search.Trim();
         var id = State.Profile.Id;
+        var history = SearchHistory;
         return term.Length < 2 ? Task.CompletedTask : State.ChangeAsync(data =>
         {
-            var recent = data.Searches.GetValueOrDefault(id) ?? [];
+            var recent = data.Searches.GetValueOrDefault(id) ?? history;
             data.Searches[id] = [.. new[] { term }.Concat(recent.Where(value =>
                 !string.Equals(value, term, StringComparison.OrdinalIgnoreCase))).Take(8)];
         });
@@ -280,7 +298,7 @@ public sealed partial class Main
             returnView = view;
     }
 
-    private Task BackAsync() => returnView switch
+    private Task BackAsync() => (view is "settings" or "list" or "history" or "calendar" ? "space" : returnView) switch
     {
         "search" => OpenSearchAsync(),
         "movie" => ExploreAsync("movie"),
@@ -438,17 +456,20 @@ public sealed partial class Main
 
     private async Task OpenVivariumAsync()
     {
-        if (detail is not { } item || detailType == "tv" && episode <= 0) return;
+        if (detail is not { } item) return;
         var currentSeason = season;
         var currentEpisode = episode;
-        var english = await OptionalAsync(() => Catalog.GetDetailAsync(detailType, item.Id, "en-US"));
+        var type = detailType;
+        var targetEpisode = currentEpisode > 0 ? currentEpisode : type == "tv" ? NextPending(LocalTitle.From(item, type)) : 0;
+        if (type == "tv" && targetEpisode <= 0) return;
+        var english = await OptionalAsync(() => Catalog.GetDetailAsync(type, item.Id, "en-US"));
         if (view != "detail" || detail != item || currentSeason != season || currentEpisode != episode) return;
-        var slug = item.Id == 214582 && detailType == "tv" ? "the-devils-plan" :
+        var slug = item.Id == 214582 && type == "tv" ? "the-devils-plan" :
             VivariumSlug(english?.DisplayTitle ?? item.OriginalName ?? item.OriginalTitle ?? item.DisplayTitle);
         if (slug.Length == 0) slug = VivariumSlug(item.DisplayTitle);
         if (slug.Length == 0) { notice = "No se pudo construir la ficha de Vivarium para este título."; return; }
-        var address = detailType == "tv"
-            ? $"https://vivarium.st/s/{slug}-{item.Id}?w=1&s={season}&e={episode}"
+        var address = type == "tv"
+            ? FormattableString.Invariant($"https://vivarium.st/s/{slug}-{item.Id}?w=1&s={currentSeason}&e={targetEpisode}")
             : $"https://vivarium.st/m/{slug}-{item.Id}?w=1";
         try { await ProviderPlayer.OpenAsync(new Uri(address), "Vivarium"); }
         catch (InvalidOperationException) { notice = "No se pudo abrir Vivarium."; }

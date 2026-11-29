@@ -13,7 +13,7 @@ internal static class ProviderPresentation
                     scrollbar-width: none !important;
                     background: #000 !important;
                 }
-                body:has(.titlePlayer .playerPlayerHost) :is(.topbar, footer, [role="navigation"]):not(.titlePlayer *) {
+                body:has(.titlePlayer .playerPlayerHost) :is(.topbar, footer, [role="navigation"]):not(.playerPlayerHost *) {
                     display: none !important;
                 }
                 body:has(.titlePlayer .playerPlayerHost) .titlePlayer {

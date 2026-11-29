@@ -192,7 +192,7 @@ else
                                 @if (detailType == "movie")
                                 { <button aria-pressed="@Seen(item)" @onclick="ToggleSeenAsync"><MobileIcon Name="check" />@(Seen(item) ? "Vista" : "Marcar vista")</button> }
                                 <button @onclick="OpenTrailerAsync"><MobileIcon Name="movie" />Tráiler</button>
-                                @if (detailType == "movie" || episode > 0)
+                                @if (detailType == "movie" || episode > 0 || NextPending(item) > 0)
                                 { <button @onclick="OpenVivariumAsync"><MobileIcon Name="tv" />Vivarium</button> }
                             </div>
                         </div>

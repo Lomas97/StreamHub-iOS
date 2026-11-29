@@ -86,7 +86,7 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         close.TouchUpInside += (_, _) => DismissViewController(true, null);
         var heading = new UILabel { Text = title, TextColor = UIColor.White, TextAlignment = UITextAlignment.Center,
             LineBreakMode = UILineBreakMode.TailTruncation };
-        heading.SetContentCompressionResistancePriority(UILayoutPriority.DefaultLow, UILayoutConstraintAxis.Horizontal);
+        heading.SetContentCompressionResistancePriority((float)UILayoutPriority.DefaultLow, UILayoutConstraintAxis.Horizontal);
         var controls = new UIStackView(new UIView[] { close, heading }) { Distribution = UIStackViewDistribution.Fill, Spacing = 12 };
         var check = UIButton.FromType(UIButtonType.System);
         check.SetTitle("Copiar AirPlay", UIControlState.Normal);
