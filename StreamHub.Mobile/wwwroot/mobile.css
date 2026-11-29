@@ -92,9 +92,9 @@ img { display: block; max-width: 100%; }
 .m-card-check .m-icon { width: 15px; height: 15px; }
 .m-ranked .m-poster { padding-left: 22px; }
 .m-rank { color: #b9ebd654; font-size: 64px; font-weight: 900; letter-spacing: -.11em; position: absolute; left: -2px; bottom: 8px; z-index: 1; pointer-events: none; }
-.m-continue { flex: 0 0 min(66vw,305px); scroll-snap-align: start; }
+.m-continue { display: block; width: 100%; }
 .m-continue-art, .m-episode-art { width: 100%; aspect-ratio: 16/9; border-radius: 12px; overflow: hidden; position: relative; background: var(--m-surface); display: block; }
-.m-continue-card { position: relative; flex: 0 0 auto; }
+.m-continue-card { position: relative; min-width: 0; flex: 0 0 min(80vw, 24rem); scroll-snap-align: start; }
 .m-continue-hide { position: absolute; top: 4px; right: 4px; background: #07120ee6; }
 .m-continue strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 5px; font-size: 13px; }
 .m-round-play { position: absolute; left: 10px; bottom: 13px; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: #0b1b18c6; }

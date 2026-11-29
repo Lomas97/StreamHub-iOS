@@ -222,14 +222,17 @@ public sealed partial class Main
     private async Task OpenLibraryAsync(string tab)
     {
         Switch(tab);
+        finishedSeries = [];
+        if (tab == "list") libraryFilter = "list";
         if (string.IsNullOrWhiteSpace(Configuration[MobileServices.TmdbKey])) return;
         var ct = Start();
         var profile = State.Profile;
+        var finish = tab is "list" or "space" ? LoadFinishedSeriesAsync(profile, ct) : Task.CompletedTask;
         var pending = State.List.Concat(State.Favorites).Concat(State.Recent.Select(item => item.Title))
             .Concat(State.Collections.SelectMany(list => list.Items))
             .Where(title => title.Name.EndsWith($" #{title.Id}", StringComparison.Ordinal))
             .DistinctBy(title => (title.Type, title.Id)).ToArray();
-        if (pending.Length == 0) return;
+        if (pending.Length == 0) { await finish; return; }
         var updated = new System.Collections.Concurrent.ConcurrentDictionary<(string, int), LocalTitle>();
         try
         {
@@ -257,6 +260,48 @@ public sealed partial class Main
                 if (data.Collections.TryGetValue(profile.Id, out var collections))
                     data.Collections[profile.Id] = collections.Select(list => list with { Items = list.Items.Select(Update).ToList() }).ToList();
             });
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { await finish; }
+    }
+
+    private async Task LoadFinishedSeriesAsync(LocalProfile profile, CancellationToken ct, bool onlyWatchlist = false)
+    {
+        var listed = State.List.Where(item => item.Type == "tv").Select(item => item.Id).ToHashSet();
+        var candidates = State.Recent.Where(item => item.Title.Type == "tv" && item.Percent >= 100 &&
+                (!onlyWatchlist || listed.Contains(item.Title.Id)))
+            .GroupBy(item => item.Title.Id).ToArray();
+        var complete = new System.Collections.Concurrent.ConcurrentBag<int>();
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        try
+        {
+            await Parallel.ForEachAsync(candidates, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
+                async (group, token) =>
+                {
+                    var watched = group.Select(item => (item.Season, item.Episode)).ToHashSet();
+                    if (watched.Contains((null, null))) { complete.Add(group.Key); return; }
+                    try
+                    {
+                        var title = await Catalog.GetDetailAsync("tv", group.Key, profile.Language, token);
+                        if (title?.Seasons is not { } seasons) return;
+                        var aired = 0;
+                        foreach (var season in seasons.Where(item => item.SeasonNumber > 0 && item.EpisodeCount > 0))
+                        {
+                            var detail = await Catalog.GetSeasonAsync(group.Key, season.SeasonNumber, profile.Language, token);
+                            if (detail?.Episodes is not { Count: > 0 } episodes) return;
+                            foreach (var episode in episodes)
+                            {
+                                if (!DateOnly.TryParse(episode.AirDate, out var date)) return;
+                                if (date > today) continue;
+                                if (!watched.Contains((season.SeasonNumber, episode.EpisodeNumber))) return;
+                                aired++;
+                            }
+                        }
+                        if (aired > 0) complete.Add(group.Key);
+                    }
+                    catch (TmdbException) { }
+                });
+            if (!ct.IsCancellationRequested && State.Profile.Id == profile.Id) finishedSeries = complete.ToHashSet();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
@@ -391,7 +436,7 @@ public sealed partial class Main
     {
         if (source is not { Mode: PlaybackMode.Embed, Url: { } url } embed) return;
         var current = session;
-        var resume = CurrentPosition is { Percent: > 0 and < 100 } previous ? previous.Seconds : 0;
+        var resume = CurrentPosition is { Percent: < 100, Seconds: > 0 } previous ? previous.Seconds : 0;
         try { await ProviderPlayer.OpenAsync(url, embed.Provider ?? "Reproductor", new(resume, (seconds, duration, ended) =>
             InvokeAsync(async () =>
             {

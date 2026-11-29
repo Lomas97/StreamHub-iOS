@@ -23,8 +23,8 @@ public sealed partial class Main
     private CancellationTokenSource? countdown;
     private LocalTitle? Featured => trending.Take(5).ElementAtOrDefault(heroIndex);
     private IEnumerable<LocalPlayback> Continuing => State.Recent
-        .Where(item => item.Percent is > 0 and < 100 && !item.HiddenFromContinue)
-        .DistinctBy(item => (item.Title.Type, item.Title.Id)).Take(10);
+        .Where(item => (item.Percent > 0 || item.Seconds > 0) && item.Percent < 100 && !item.HiddenFromContinue)
+        .OrderByDescending(item => item.Date).DistinctBy(item => (item.Title.Type, item.Title.Id)).Take(10);
     private IReadOnlyList<string> SearchHistory
     {
         get
@@ -50,14 +50,26 @@ public sealed partial class Main
     private string SearchTitle => searchFilter switch { "movie" => "Películas", "tv" => "Series", "person" => "Personas", _ => "Todo" };
     private static readonly (string Id, string Label)[] SearchKinds = [("", "Todo"), ("movie", "Películas"), ("tv", "Series"), ("person", "Personas")];
     private static readonly (string Id, string Label)[] LibraryKinds =
-        [("list", "Mi lista"), ("favorites", "Favoritos"), ("pending", "Series pendientes"), ("seen", "Vistos"), ("collections", "Colecciones")];
+        [("list", "Pendientes"), ("seen", "Vistos"), ("favorites", "Favoritos"), ("collections", "Colecciones")];
+    private HashSet<int> finishedSeries = [];
+    private HashSet<int> finishedMovies => State.Recent
+        .Where(item => item.Title.Type == "movie" && item.Percent >= 100).Select(item => item.Title.Id).ToHashSet();
+    private LocalTitle[] PendingLibraryItems
+    {
+        get
+        {
+            var movieIds = finishedMovies;
+            return [.. State.List.Where(item => item.Type == "movie" ? !movieIds.Contains(item.Id) : !finishedSeries.Contains(item.Id))];
+        }
+    }
     private LocalTitle[] FilteredSearch => [.. titles.Where(item => searchFilter.Length == 0 || item.Type == searchFilter)];
     private LocalTitle[] LibraryItems => libraryFilter switch
     {
         "favorites" => [.. State.Favorites],
-        "pending" => [.. State.List.Where(item => item.Type == "tv")],
-        "seen" => [.. State.Recent.Where(item => item.Percent >= 100).Select(item => item.Title).DistinctBy(item => (item.Type, item.Id))],
-        _ => [.. State.List]
+        "seen" => [.. State.List.Concat(State.Recent.Where(item => item.Percent >= 100).Select(item => item.Title))
+            .Where(item => item.Type == "tv" ? finishedSeries.Contains(item.Id) : Seen(item))
+            .DistinctBy(item => (item.Type, item.Id))],
+        _ => PendingLibraryItems
     };
     private int StatsMovies => State.Recent.Count(item => item.Title.Type == "movie" && item.Percent >= 100);
     private int StatsSeries => State.Recent.Where(item => item.Title.Type == "tv" && item.Percent >= 100).Select(item => item.Title.Id).Distinct().Count();
@@ -77,7 +89,7 @@ public sealed partial class Main
         };
     }
 
-    private bool IsCardSeen(LocalTitle title) => title.Type == "movie" && Seen(title);
+    private bool IsCardSeen(LocalTitle title) => title.Type == "tv" ? finishedSeries.Contains(title.Id) : title.Type == "movie" && Seen(title);
     private static string ShortDate(string? value) => DateOnly.TryParse(value, out var date)
         ? date.ToString("d MMM", CultureInfo.GetCultureInfo("es-ES")) : "Fecha pendiente";
 
@@ -159,6 +171,7 @@ public sealed partial class Main
         }
         var ct = Start();
         homeLoading = trending.Length == 0;
+        var library = LoadFinishedSeriesAsync(State.Profile, ct, onlyWatchlist: true);
         try
         {
             var home = await LoadHomeDataAsync(ct);
@@ -171,7 +184,7 @@ public sealed partial class Main
             homeLoading = false;
             if (trending.Length + movies.Length + shows.Length == 0) notice = "No se pudo cargar el catálogo.";
             await InvokeAsync(StateHasChanged);
-            await Task.WhenAll(UpdateHeroAsync(ct), LoadCalendarAsync(ct), UpdateHomeDocumentariesAsync(ct));
+            await Task.WhenAll(UpdateHeroAsync(ct), LoadCalendarAsync(ct), UpdateHomeDocumentariesAsync(ct), library);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }

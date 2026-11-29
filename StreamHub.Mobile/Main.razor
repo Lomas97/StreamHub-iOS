@@ -106,7 +106,7 @@ else
                         </div>
                     </section>
                 }
-                @if (ShowSection("watchlist")) { <MobileShelf Title="Mi lista" Items="@State.List.Take(18).ToArray()" Selected="OpenCardAsync" Seen="IsCardSeen" /> }
+                @if (ShowSection("watchlist")) { <MobileShelf Title="Mi lista" Items="@PendingLibraryItems.Take(18).ToArray()" Selected="OpenCardAsync" Seen="IsCardSeen" /> }
                 @if (ShowSection("personal")) { <MobileShelf Title="Para ti" Items="@recommendations" Selected="OpenCardAsync" Seen="IsCardSeen" /> }
                 <MobileShelf Title="Tendencias" Items="@trending" Selected="OpenCardAsync" Seen="IsCardSeen" />
                 @if (ShowSection("top")) { <MobileShelf Title="Top 10 de la semana" Items="@trending.Take(10).ToArray()" Selected="OpenCardAsync" Ranked="true" /> }
@@ -345,7 +345,7 @@ else
                 else if (LibraryItems.Length == 0) { <p class="m-empty">Todavía no hay títulos en esta sección.</p> }
                 else
                 {
-                    @if (libraryFilter == "list")
+                    @if (libraryFilter is "list" or "seen")
                     {
                         <MobileShelf Title="Películas" Items="@LibraryItems.Where(item => item.Type == "movie").ToArray()" Selected="OpenCardAsync" Seen="IsCardSeen" Grid="true" />
                         <MobileShelf Title="Series" Items="@LibraryItems.Where(item => item.Type == "tv").ToArray()" Selected="OpenCardAsync" Grid="true" />

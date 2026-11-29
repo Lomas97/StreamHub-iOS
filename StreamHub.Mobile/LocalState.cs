@@ -154,7 +154,7 @@ public sealed class LocalState(string directory)
             for (var i = 0; i < history.Count; i++)
             {
                 var item = history[i];
-                if (item.Title.Type == title.Type && item.Title.Id == title.Id && item.Percent is > 0 and < 100 &&
+                if (item.Title.Type == title.Type && item.Title.Id == title.Id && item.Percent < 100 && (item.Percent > 0 || item.Seconds > 0) &&
                     !item.HiddenFromContinue)
                     history[i] = item with { HiddenFromContinue = true, Date = DateTimeOffset.UtcNow };
             }

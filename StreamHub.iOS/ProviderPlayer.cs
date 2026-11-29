@@ -92,6 +92,13 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         check.SetTitle("Copiar AirPlay", UIControlState.Normal);
         check.TouchUpInside += (_, _) => CheckVideo();
         controls.AddArrangedSubview(check);
+        if (url.IdnHost == "koddo.to")
+        {
+            var retry = UIButton.FromType(UIButtonType.System);
+            retry.SetTitle("Recargar", UIControlState.Normal);
+            retry.TouchUpInside += (_, _) => LoadProvider();
+            controls.AddArrangedSubview(retry);
+        }
         status = new UILabel { TextColor = UIColor.White, Lines = 0, TextAlignment = UITextAlignment.Center, Hidden = true };
         // This browser has no Blazor script bridge and shares no website data with the application's WebView.
         using var config = new WKWebViewConfiguration
@@ -108,7 +115,6 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             config.UserContentController.AddUserScript(new WKUserScript(new NSString(ProviderPresentation.Koddo),
                 WKUserScriptInjectionTime.AtDocumentEnd, true));
         browser = new WKWebView(CoreGraphics.CGRect.Empty, config) { BackgroundColor = UIColor.Black };
-        if (url.IdnHost == "koddo.to") browser.ScrollView.ScrollEnabled = false;
         windowPolicy = new ProviderWindowPolicy();
         browser.UIDelegate = windowPolicy;
         navigation = new ProviderNavigation(url.IdnHost,
@@ -130,10 +136,21 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             layout.TrailingAnchor.ConstraintEqualTo(guide.TrailingAnchor, -10),
             controls.HeightAnchor.ConstraintEqualTo(42)
         });
-        using var address = new NSUrl(url.AbsoluteUri);
-        using var request = new NSUrlRequest(address);
-        browser.LoadRequest(request);
+        LoadProvider();
         if (playback is not null) monitor = NSTimer.CreateRepeatingScheduledTimer(TimeSpan.FromSeconds(4), _ => SamplePlayback());
+    }
+
+    private void LoadProvider()
+    {
+        if (browser is null) return;
+        if (status is not null) status.Hidden = true;
+        documentStatus = null;
+        navigationIssue = null;
+        using var address = new NSUrl(url.AbsoluteUri);
+        using var request = url.IdnHost == "koddo.to"
+            ? new NSUrlRequest(address, NSUrlRequestCachePolicy.ReloadIgnoringLocalCacheData, 20)
+            : new NSUrlRequest(address);
+        browser.LoadRequest(request);
     }
 
     public override void ViewDidDisappear(bool animated)
