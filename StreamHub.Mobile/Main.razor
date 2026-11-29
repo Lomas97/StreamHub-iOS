@@ -15,7 +15,7 @@
 @if (importRequired)
 {
     <main class="m-onboard">
-        <img src="_content/StreamHub.Mobile/streamhub.svg" alt="" />
+        @BrandIcon()
         <h1>Tu StreamHub</h1>
         <p>Recupera tu biblioteca y las claves de tu copia personal.</p>
         <form @onsubmit="ImportAsync" @onsubmit:preventDefault>
@@ -36,7 +36,7 @@ else
         else
         {
             <button class="m-wordmark" aria-label="Inicio" @onclick="HomeAsync">
-                <img src="_content/StreamHub.Mobile/streamhub.svg" alt="" /><MonthlyBrand />
+                @BrandIcon()<MonthlyBrand />
             </button>
         }
         <button class="m-avatar" aria-label="Ajustes de @State.Profile.Name" @onclick="ShowSettings">
@@ -360,6 +360,11 @@ else
         <div><strong>@StatsEpisodes</strong><span>Episodios vistos</span></div>
         <div><strong>@StatsTime</strong><span>Tiempo registrado</span></div>
     </section>;
+
+    private static RenderFragment BrandIcon() => @<svg class="m-brand-icon" viewBox="0 0 192 192" aria-hidden="true">
+        <rect width="192" height="192" rx="28" fill="#10151d" />
+        <path d="M42 57h52l-15 20H42zm0 58h37l15 20H42zM87 49l67 47-67 47z" fill="#89f0c0" />
+    </svg>;
 
     private RenderFragment PlayerMarkup(LocalTitle item) => @<section class="m-section m-playback inline-playback" @ref="player" @key="session"
             data-playback-session="@session" data-playback-title="@item.Name" data-playback-tmdb="@item.Id" data-playback-type="@item.Type"

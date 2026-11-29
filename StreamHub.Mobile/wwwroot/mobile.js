@@ -11,6 +11,10 @@
     window.addEventListener('resize', keyboard);
     document.addEventListener('focusin', keyboard);
     document.addEventListener('focusout', () => setTimeout(keyboard, 130));
+    for (const name of ['load', 'error']) document.addEventListener(name, event => {
+        if (event.target.matches?.('.m-poster-art img'))
+            event.target.setAttribute('data-image-ready', '');
+    }, true);
 
     const timers = new WeakMap();
     function reveal(frame) {
