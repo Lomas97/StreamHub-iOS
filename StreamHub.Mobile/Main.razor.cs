@@ -90,6 +90,7 @@ public sealed partial class Main
         var id = State.Profile.Id;
         var result = await LibrarySync.SyncAsync(id, ct);
         if (result is null || ct.IsCancellationRequested || State.Profile.Id != id) return;
+        syncAddress = await LibrarySync.AddressAsync(id);
         if (result != syncStatus || view is "list" or "history" or "home")
         {
             syncStatus = result;
