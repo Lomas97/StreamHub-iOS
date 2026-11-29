@@ -1,4 +1,4 @@
-﻿@implements IDisposable
+@implements IDisposable
 @inject ITmdbClient Catalog
 @inject LocalState State
 @inject IDeviceSecrets Secrets
@@ -66,7 +66,7 @@ else
                             <div class="m-actions">
                                 <button class="m-primary" @onclick="() => OpenFeaturedAsync(featured)"><MobileIcon Name="play" /> @(featured.Type == "tv" ? "Ver episodios" : "Reproducir")</button>
                                 <button class="m-circle" aria-label="@(OnList(featured) ? "Quitar de Mi lista" : "Añadir a Mi lista")"
-                                        aria-pressed="@OnList(featured)" @onclick="() => State.ToggleAsync(featured)"><MobileIcon Name="@(OnList(featured) ? "check" : "plus")" /></button>
+                                        aria-pressed="@(OnList(featured) ? "true" : "false")" @onclick="() => State.ToggleAsync(featured)"><MobileIcon Name="@(OnList(featured) ? "check" : "plus")" /></button>
                             </div>
                             <div class="m-dots" aria-label="Elegir destacado">
                                 @for (var i = 0; i < Math.Min(trending.Length, 5); i++)
@@ -137,7 +137,7 @@ else
                 </form>
                 <div class="m-pills" aria-label="Tipo de resultado">
                     @foreach (var (id, label) in SearchKinds)
-                    { <button type="button" class="m-pill" aria-pressed="@(id == searchFilter)" @onclick="() => searchFilter = id">@label</button> }
+                    { <button type="button" class="m-pill" aria-pressed="@(id == searchFilter ? "true" : "false")" @onclick="() => searchFilter = id">@label</button> }
                 </div>
                 @if (search.Trim().Length < 2)
                 {
@@ -187,10 +187,10 @@ else
                             </p>
                             <button class="m-primary m-play-main" @onclick="() => PlayTitleAsync(item)"><MobileIcon Name="play" /> @PlayLabel(item)</button>
                             <div class="m-action-rail">
-                                <button aria-pressed="@OnList(item)" @onclick="() => State.ToggleAsync(item)"><MobileIcon Name="@(OnList(item) ? "check" : "plus")" />Mi lista</button>
-                                <button aria-pressed="@IsFavorite(item)" @onclick="() => ToggleFavoriteAsync(item)"><MobileIcon Name="heart" />Favorito</button>
+                                <button aria-pressed="@(OnList(item) ? "true" : "false")" @onclick="() => State.ToggleAsync(item)"><MobileIcon Name="@(OnList(item) ? "check" : "plus")" />Mi lista</button>
+                                <button aria-pressed="@(IsFavorite(item) ? "true" : "false")" @onclick="() => ToggleFavoriteAsync(item)"><MobileIcon Name="heart" />Favorito</button>
                                 @if (detailType == "movie")
-                                { <button aria-pressed="@Seen(item)" @onclick="ToggleSeenAsync"><MobileIcon Name="check" />@(Seen(item) ? "Vista" : "Marcar vista")</button> }
+                                { <button aria-pressed="@(Seen(item) ? "true" : "false")" @onclick="ToggleSeenAsync"><MobileIcon Name="check" />@(Seen(item) ? "Vista" : "Marcar vista")</button> }
                                 <button @onclick="OpenTrailerAsync"><MobileIcon Name="movie" />Tráiler</button>
                                 @if (detailType == "movie" || episode > 0 || NextPending(item) > 0)
                                 { <button @onclick="OpenVivariumAsync"><MobileIcon Name="tv" />Vivarium</button> }
@@ -207,7 +207,7 @@ else
                             <div class="m-pills" aria-label="Temporadas">
                                 @foreach (var group in detail.Seasons ?? [])
                                 {
-                                    <button class="m-pill" aria-pressed="@(group.SeasonNumber == season)" @onclick="() => ChangeSeasonAsync(group.SeasonNumber)">
+                                    <button class="m-pill" aria-pressed="@(group.SeasonNumber == season ? "true" : "false")" @onclick="() => ChangeSeasonAsync(group.SeasonNumber)">
                                         @(group.SeasonNumber == 0 ? "Especiales" : $"Temporada {group.SeasonNumber}")
                                         @if (SeasonComplete(group)) { <MobileIcon Name="check" /> }
                                     </button>
@@ -236,7 +236,7 @@ else
                                     @if (IsAired(entry))
                                     {
                                         <button class="m-circle m-episode-seen" aria-label="@(seen ? "Desmarcar episodio visto" : "Marcar episodio visto")"
-                                                aria-pressed="@seen" @onclick="() => MarkAsync(item, season, entry.EpisodeNumber, !seen)"><MobileIcon Name="@(seen ? "check" : "plus")" /></button>
+                                                aria-pressed="@(seen ? "true" : "false")" @onclick="() => MarkAsync(item, season, entry.EpisodeNumber, !seen)"><MobileIcon Name="@(seen ? "check" : "plus")" /></button>
                                     }
                                 </article>
                             }
@@ -283,7 +283,7 @@ else
                 <section class="m-section">
                     <div class="m-pills" aria-label="Biblioteca">
                         @foreach (var (id, label) in LibraryKinds)
-                        { <button class="m-pill" aria-pressed="@(id == libraryFilter)" @onclick="() => libraryFilter = id">@label</button> }
+                        { <button class="m-pill" aria-pressed="@(id == libraryFilter ? "true" : "false")" @onclick="() => libraryFilter = id">@label</button> }
                     </div>
                 </section>
                 @if (libraryFilter == "collections")
@@ -388,6 +388,11 @@ else
         <div class="m-player-line">
             @if (source?.Mode == PlaybackMode.Embed)
             { <button class="m-circle" aria-label="Abrir reproductor" @onclick="OpenProviderAsync"><MobileIcon Name="play" /></button> }
+            @if (source?.Mode == PlaybackMode.Direct)
+            {
+                <label class="m-outline" hidden data-m-track>Audio <select class="m-input" data-m-audio></select></label>
+                <label class="m-outline" hidden data-m-track>Calidad <select class="m-input" data-m-quality></select></label>
+            }
             <button class="m-outline m-source-choice" @onclick='() => sheet = "sources"'>
                 <span>@(source?.Provider ?? "Reproductor")</span><MobileIcon Name="settings" />
             </button>
@@ -417,7 +422,7 @@ else
                 {
                     var index = i;
                     var option = options[index];
-                    <button class="m-row" aria-pressed="@(sourceIndex == index)" @onclick="() => ChangeSource(index)">
+                    <button class="m-row" aria-pressed="@(sourceIndex == index ? "true" : "false")" @onclick="() => ChangeSource(index)">
                         <MobileIcon Name="tv" /><span><strong>@SourceName(option)</strong>
                             <small>@string.Join(" · ", new[] { option.Audio, option.Quality }.Where(value => !string.IsNullOrWhiteSpace(value)))</small></span>
                         <MobileIcon Name="@(sourceIndex == index ? "check" : "right")" />

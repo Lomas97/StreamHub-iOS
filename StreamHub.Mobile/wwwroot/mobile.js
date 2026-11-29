@@ -37,6 +37,40 @@
     }
     for (const name of ['play', 'pause', 'ended', 'timeupdate'])
         document.addEventListener(name, videoEvent, true);
+
+    function updateAudio(video) {
+        const menu = video.closest('.m-playback')?.querySelector('[data-m-audio]');
+        if (!menu) return;
+        const tracks = Array.from(video.audioTracks ?? []);
+        menu.replaceChildren(...tracks.map((track, index) =>
+            new Option(track.label || track.language || 'Audio ' + (index + 1), index)));
+        menu.value = String(tracks.findIndex(track => track.enabled));
+        menu.parentElement.hidden = tracks.length < 2;
+    }
+    document.addEventListener('loadedmetadata', event => {
+        const video = event.target;
+        if (!(video instanceof HTMLVideoElement) || !video.closest('.m-video')) return;
+        updateAudio(video);
+        for (const name of ['addtrack', 'removetrack', 'change'])
+            video.audioTracks?.addEventListener(name, () => updateAudio(video));
+    }, true);
+    document.addEventListener('streamhub:hls-levels', event => {
+        const menu = event.target.closest('.m-playback')?.querySelector('[data-m-quality]');
+        if (!menu) return;
+        const levels = event.detail.filter(level => level.height > 0);
+        menu.replaceChildren(new Option('Automática', '-1'),
+            ...levels.map(level => new Option(level.height + 'p', level.index)));
+        menu.parentElement.hidden = levels.length < 2;
+    });
+    document.addEventListener('change', event => {
+        const menu = event.target;
+        const video = menu.closest?.('.m-playback')?.querySelector('video');
+        if (!video) return;
+        if (menu.matches('[data-m-audio]'))
+            Array.from(video.audioTracks ?? []).forEach((track, index) => { track.enabled = index === Number(menu.value); });
+        if (menu.matches('[data-m-quality]'))
+            video.dispatchEvent(new CustomEvent('streamhub:hls-select', { bubbles: true, detail: Number(menu.value) }));
+    });
     document.addEventListener('pointerdown', event => {
         const frame = event.target.closest?.('.m-video');
         if (frame) reveal(frame);
