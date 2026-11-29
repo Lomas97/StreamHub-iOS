@@ -505,10 +505,10 @@ else
         </details>
         <details class="m-setting">
             <summary>Datos y sincronización <MobileIcon Name="clock" /></summary>
-            <p class="m-meta">En el PC abre Ajustes → PC principal. Conecta el iPhone a la misma red y fotografía el QR de tu perfil.</p>
+            <p class="m-meta">En el PC abre Ajustes → PC principal. Conecta el iPhone a la misma red y apunta al QR de tu perfil.</p>
             @if (syncAddress is not null) { <p class="m-meta">PC vinculado · @syncAddress</p> }
             @if (Services.GetService(typeof(IPairingScanner)) is IPairingScanner)
-            { <button class="m-primary" @onclick="ScanSyncAsync">Escanear QR</button> }
+            { <button class="m-primary" @onclick="ScanSyncAsync" disabled="@scanningQr">Escanear QR</button> }
             <label class="m-form-field">O pega el código <input class="m-input" type="password" autocomplete="off" autocorrect="off" spellcheck="false" @bind="syncPairing" /></label>
             <div class="m-actions"><button class="m-primary" @onclick="ConnectSyncAsync">Vincular</button>
                 <button class="m-outline" @onclick="() => SyncNowAsync()">Sincronizar ahora</button><button class="m-text-button" @onclick="DisconnectSyncAsync">Desvincular</button></div>
@@ -516,7 +516,7 @@ else
         </details>
         <details class="m-setting">
             <summary>Información de la aplicación <MobileIcon Name="right" /></summary>
-            <p>StreamHub 2.6 para iPhone. La biblioteca vive en este dispositivo y puede sincronizarse por Wi-Fi con tu PC.</p>
+            <p>StreamHub 2.6.1 para iPhone. La biblioteca vive en este dispositivo y puede sincronizarse por Wi-Fi con tu PC.</p>
         </details>
     </section>;
 }

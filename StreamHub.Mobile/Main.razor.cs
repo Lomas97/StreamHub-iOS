@@ -13,6 +13,7 @@ public sealed partial class Main
     private string profilePlaybackLanguage = "en-US", syncPairing = "";
     private string? syncAddress;
     private string? syncStatus;
+    private bool scanningQr;
     private CancellationTokenSource? syncLifetime;
     private string tmdb = "", subdl = "", openKey = "", openToken = "";
     private string preferredAudio = "en-US", preferredSubtitle = "es", seedKey = "";
@@ -114,8 +115,9 @@ public sealed partial class Main
 
     private async Task ScanSyncAsync()
     {
-        if (Services.GetService(typeof(IPairingScanner)) is not IPairingScanner scanner) return;
+        if (scanningQr || Services.GetService(typeof(IPairingScanner)) is not IPairingScanner scanner) return;
         var profile = State.Profile.Id;
+        scanningQr = true;
         try
         {
             var code = await scanner.ScanAsync();
@@ -123,10 +125,11 @@ public sealed partial class Main
             syncPairing = code;
             await ConnectSyncAsync();
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (InvalidOperationException ex)
         {
-            syncStatus = "No se pudo leer el QR. Comprueba el permiso de cámara o pega el código del PC.";
+            syncStatus = ex.Message;
         }
+        finally { scanningQr = false; }
     }
 
     private async Task DisconnectSyncAsync()
