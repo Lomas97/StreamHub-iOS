@@ -62,6 +62,26 @@ public class TmdbClient(HttpClient http, IMemoryCache cache, IOptions<TmdbOption
         return r ?? TmdbPage<MediaSummary>.Empty;
     }
 
+    public async Task<IReadOnlyList<Genre>> GetGenresAsync(string mediaType, string language, CancellationToken ct = default)
+    {
+        if (mediaType is not ("movie" or "tv")) return [];
+        var path = $"genre/{mediaType}/list?language={Uri.EscapeDataString(language)}";
+        var response = await CachedAsync($"genres:{path}", ConfigTtl, token => GetAsync<GenreList>(path, token), ct);
+        return response?.Genres ?? [];
+    }
+
+    public async Task<IReadOnlyList<WatchProvider>> GetCatalogPlatformsAsync(string mediaType, string language,
+        string region, CancellationToken ct = default)
+    {
+        if (mediaType is not ("movie" or "tv")) return [];
+        var path = $"watch/providers/{mediaType}?language={Uri.EscapeDataString(language)}&watch_region={Uri.EscapeDataString(region)}";
+        var response = await CachedAsync($"catalog-platforms:{path}", ConfigTtl, token => GetAsync<CatalogPlatforms>(path, token), ct);
+        return response?.Results ?? [];
+    }
+
+    private sealed record GenreList(Genre[]? Genres);
+    private sealed record CatalogPlatforms(WatchProvider[]? Results);
+
     private sealed record ExternalMovieResults(
         [property: System.Text.Json.Serialization.JsonPropertyName("movie_results")] MediaSummary[]? Movies);
 

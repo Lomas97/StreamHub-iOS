@@ -102,5 +102,18 @@
         }
     });
 
-    window.streamHubMobile = { scrollTop: () => window.scrollTo(0, 0) };
+    let catalogObserver;
+    function observeCatalog(tail, receiver, id, page) {
+        catalogObserver?.disconnect();
+        if (!tail?.isConnected || typeof IntersectionObserver !== 'function') return;
+        const observer = new IntersectionObserver(entries => {
+            if (catalogObserver !== observer || !tail.isConnected || !entries.some(entry => entry.isIntersecting)) return;
+            observer.disconnect();
+            void receiver.invokeMethodAsync('LoadNextCatalogPageAsync', id, page).catch(() => {});
+        }, { rootMargin: '0px 0px 240px 0px' });
+        catalogObserver = observer;
+        observer.observe(tail);
+    }
+
+    window.streamHubMobile = { scrollTop: () => window.scrollTo(0, 0), observeCatalog };
 })();

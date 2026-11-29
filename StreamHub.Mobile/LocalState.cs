@@ -127,6 +127,13 @@ public sealed class LocalState(string directory)
         });
     }
 
+    public Task SetProfilePhotoAsync(int profile, string? photo) => ChangeAsync(data =>
+    {
+        var index = data.Profiles.FindIndex(item => item.Id == profile);
+        if (index >= 0)
+            data.Profiles[index] = data.Profiles[index] with { Avatar = photo };
+    });
+
     public Task RecordAsync(int profile, LocalPlayback position) => ChangeAsync(data =>
     {
         if (!data.History.TryGetValue(profile, out var list)) data.History[profile] = list = [];

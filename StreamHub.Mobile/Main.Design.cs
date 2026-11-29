@@ -41,6 +41,7 @@ public sealed partial class Main
     {
         "movie" => "movie",
         "tv" => "tv",
+        "documentaries" => "home",
         "search" => "search",
         "space" or "settings" or "list" or "history" or "calendar" => "space",
         _ => "home"
@@ -170,7 +171,7 @@ public sealed partial class Main
             homeLoading = false;
             if (trending.Length + movies.Length + shows.Length == 0) notice = "No se pudo cargar el catálogo.";
             await InvokeAsync(StateHasChanged);
-            await Task.WhenAll(UpdateHeroAsync(ct), LoadCalendarAsync(ct));
+            await Task.WhenAll(UpdateHeroAsync(ct), LoadCalendarAsync(ct), UpdateHomeDocumentariesAsync(ct));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
@@ -223,11 +224,14 @@ public sealed partial class Main
         await LoadCalendarAsync(ct);
     }
 
-    private async Task ExplorePlatformAsync(int id)
+    private async Task UpdateHomeDocumentariesAsync(CancellationToken ct)
     {
-        Switch("movie");
-        await BrowseAsync(async ct => (await Catalog.DiscoverAsync("movie", State.Profile.Language, State.Profile.Region,
-            providerIds: [id], ct: ct)).Results, "movie");
+        var result = await LoadHomeDocumentariesAsync(State.Profile.Language, State.Profile.Region, ct);
+        if (!ct.IsCancellationRequested)
+        {
+            documentaries = result;
+            await InvokeAsync(StateHasChanged);
+        }
     }
 
     private async Task OpenSearchAsync()
@@ -294,15 +298,21 @@ public sealed partial class Main
 
     private void RememberReturn()
     {
-        if (view is "home" or "movie" or "tv" or "search" or "space" or "list" or "history" or "calendar")
+        if (view is "home" or "movie" or "tv" or DocumentariesView or "search" or "space" or "list" or "history" or "calendar")
             returnView = view;
     }
 
-    private Task BackAsync() => (view is "settings" or "list" or "history" or "calendar" ? "space" : returnView) switch
+    private Task BackAsync() => (view switch
+    {
+        "settings" or "list" or "history" or "calendar" => "space",
+        DocumentariesView => "home",
+        _ => returnView
+    }) switch
     {
         "search" => OpenSearchAsync(),
         "movie" => ExploreAsync("movie"),
         "tv" => ExploreAsync("tv"),
+        DocumentariesView => OpenDocumentariesAsync(),
         "list" => OpenLibraryAsync("list"),
         "history" => OpenLibraryAsync("history"),
         "calendar" => OpenCalendarAsync(),

@@ -30,7 +30,7 @@ else
 {
 <div class="m-app @(ReducedMotion ? "m-reduce" : "")">
     <header class="m-header">
-        @if (view is "detail" or "person" or "settings" or "history" or "calendar" or "list")
+        @if (view is "detail" or "person" or "settings" or "history" or "calendar" or "list" or DocumentariesView)
         {
             <button class="m-circle" aria-label="Volver" @onclick="BackAsync"><MobileIcon Name="left" /></button>
         }
@@ -112,6 +112,10 @@ else
                 @if (ShowSection("top")) { <MobileShelf Title="Top 10 de la semana" Items="@trending.Take(10).ToArray()" Selected="OpenCardAsync" Ranked="true" /> }
                 @if (ShowSection("newmovies")) { <MobileShelf Title="Películas populares" Items="@movies" Selected="OpenCardAsync" Seen="IsCardSeen" /> }
                 @if (ShowSection("newtv")) { <MobileShelf Title="Series populares" Items="@shows" Selected="OpenCardAsync" /> }
+                @if (documentaries.Length > 0)
+                { <MobileShelf Title="Documentales" Items="@documentaries" Selected="OpenCardAsync" ViewAll="OpenDocumentariesAsync" /> }
+                else if (!homeLoading)
+                { <section class="m-section"><button class="m-outline" @onclick="OpenDocumentariesAsync">Explorar documentales</button></section> }
                 @if (upcoming.Length > 0) { @Calendar(true) }
                 @if (platforms.Length > 0)
                 {
@@ -130,8 +134,34 @@ else
 
             case "movie":
             case "tv":
-                <header class="m-page-title"><h1>@(view == "movie" ? "Películas" : "Series")</h1></header>
-                <MobileShelf Items="@titles" Selected="OpenCardAsync" Grid="true" Seen="IsCardSeen" />
+            case DocumentariesView:
+                @if (CurrentCatalog is { } listing)
+                {
+                    <header class="m-page-title"><h1>@(listing.Filter.IsDocumentary ? "Documentales" : view == "movie" ? "Películas" : "Series")</h1></header>
+                    @if (listing.Filter.IsDocumentary)
+                    {
+                        <div class="m-pills" aria-label="Tipo de documental">
+                            <button class="m-pill" aria-pressed="@(listing.Filter.Type == "movie" ? "true" : "false")"
+                                    @onclick='() => OpenCatalogAsync(DocumentariesView, "movie")'>Películas</button>
+                            <button class="m-pill" aria-pressed="@(listing.Filter.Type == "tv" ? "true" : "false")"
+                                    @onclick='() => OpenCatalogAsync(DocumentariesView, "tv")'>Series</button>
+                        </div>
+                    }
+                    @CatalogFilters(listing)
+                    <MobileShelf Items="@listing.Items" Selected="OpenCardAsync" Grid="true" Seen="IsCardSeen" />
+                    <div class="m-section m-catalog-footer" @ref="catalogTail">
+                        @if (listing.Loading) { <p class="m-meta" role="status">Cargando títulos…</p> }
+                        else if (listing.Error is { } error)
+                        {
+                            <p class="m-meta" role="status">@error</p>
+                            <button class="m-outline" @onclick="() => LoadNextCatalogPageAsync(listing.Id, listing.Page)">Reintentar</button>
+                        }
+                        else if (listing.More)
+                        { <button class="m-outline" @onclick="() => LoadNextCatalogPageAsync(listing.Id, listing.Page)">Cargar más</button> }
+                        else if (listing.Items.Count == 0)
+                        { <p class="m-meta">No hay títulos con estos filtros.</p> }
+                    </div>
+                }
                 break;
 
             case "search":
@@ -256,16 +286,30 @@ else
                             @if (detail.Overview.Length > 160) { <button class="m-text-button" @onclick="() => expanded = !expanded">@(expanded ? "Leer menos" : "Leer más")</button> }
                         </section>
                     }
+                    @if (watchProviders?.Flatrate is { Count: > 0 } subscriptions)
+                    {
+                        <section class="m-section m-title-platforms">
+                            <h2>Disponible en @State.Profile.Region</h2>
+                            <ul>
+                                @foreach (var platform in subscriptions.DistinctBy(item => item.ProviderId))
+                                {
+                                    <li>
+                                        @if (Art(platform.LogoPath, "w45") is { } logo) { <img src="@logo" alt="" loading="lazy" /> }
+                                        @platform.ProviderName
+                                    </li>
+                                }
+                            </ul>
+                        </section>
+                    }
                     @if (detail.Credits?.Cast is { Count: > 0 } cast)
                     {
                         <MobileShelf Title="Reparto" Items="@cast.Take(14).Where(c => c.Id > 0).DistinctBy(c => c.Id).Select(c => new LocalTitle("person", c.Id, c.Name, c.ProfilePath)).ToArray()" Selected="OpenCardAsync" />
                     }
                     <MobileShelf Title="También te puede gustar" Items="@related" Selected="OpenCardAsync" />
-                    @if (detail.Genres.Count > 0 || watchProviders is not null)
+                    @if (detail.Genres.Count > 0)
                     {
                         <details class="m-section m-text"><summary>Más información</summary>
                             <p>@string.Join(" · ", detail.Genres.Select(g => g.Name))</p>
-                            @if (watchProviders?.Flatrate is { Count: > 0 } where) { <p>Disponible en @string.Join(" · ", where.Select(p => p.ProviderName))</p> }
                         </details>
                     }
                 }
@@ -348,6 +392,32 @@ else
 }
 
 @code {
+    private RenderFragment CatalogFilters(CatalogListing listing) => @<div class="m-section m-catalog-filters">
+        <label class="m-form-field">
+            @(listing.Filter.IsDocumentary ? "Tema" : "Género")
+            <select class="m-input" value="@listing.Filter.Genre" disabled="@(!listing.Filter.IsDocumentary && listing.Genres is null)"
+                    @onchange="args => SetCatalogFilterAsync(args, platform: false)">
+                <option value="0">Todos</option>
+                @if (listing.Filter.IsDocumentary) { <option value="@CrimeGenre">Crimen</option> }
+                else if (listing.Genres is { } genres)
+                {
+                    @foreach (var genre in genres) { <option value="@genre.Id">@genre.Name</option> }
+                }
+            </select>
+        </label>
+        <label class="m-form-field">Plataforma
+            <select class="m-input" value="@listing.Filter.Platform" disabled="@(listing.Platforms is null)"
+                    @onchange="args => SetCatalogFilterAsync(args, platform: true)">
+                <option value="0">Todas</option>
+                @if (listing.Platforms is { } platforms)
+                {
+                    @foreach (var platform in platforms) { <option value="@platform.ProviderId">@platform.ProviderName</option> }
+                }
+            </select>
+        </label>
+        @if (listing.Filter.Platform > 0)
+        { <p class="m-meta">Disponibilidad por suscripción en @listing.Filter.Region</p> }
+    </div>;
     private RenderFragment Calendar(bool shelf) => @<section class="m-section">
         @if (shelf) { <header class="m-section-title"><h2>Próximos episodios</h2><button class="m-text-button" @onclick="OpenCalendarAsync">Ver calendario</button></header> }
         @foreach (var (title, entry) in upcoming.Take(shelf ? 4 : 30))
@@ -461,6 +531,21 @@ else
         <header class="m-page-title"><h1>Ajustes</h1></header>
         <details class="m-setting" open>
             <summary>Perfil <MobileIcon Name="person" /></summary>
+            @if (PhotoPicker is not null)
+            {
+                <div class="m-profile-photo">
+                    <div class="m-avatar m-avatar-large">
+                        @if (State.Profile.Avatar is { Length: > 0 } picture) { <img src="@picture" alt="Foto de perfil" /> }
+                        else { @ProfileInitial }
+                    </div>
+                    <div class="m-actions">
+                        <button class="m-outline" @onclick="ChangePhotoAsync" disabled="@selectingPhoto">Cambiar foto</button>
+                        @if (!string.IsNullOrEmpty(State.Profile.Avatar))
+                        { <button class="m-text-button" @onclick="RemovePhotoAsync" disabled="@selectingPhoto">Quitar foto</button> }
+                    </div>
+                </div>
+                @if (photoStatus is not null) { <p class="m-meta" role="status">@photoStatus</p> }
+            }
             <label class="m-form-field">Perfil local <select class="m-input" value="@State.Profile.Id" @onchange="SwitchProfileAsync">
                 @foreach (var entry in State.Data.Profiles) { <option value="@entry.Id">@entry.Name</option> }
             </select></label>
@@ -516,7 +601,7 @@ else
         </details>
         <details class="m-setting">
             <summary>Información de la aplicación <MobileIcon Name="right" /></summary>
-            <p>StreamHub 2.6.1 para iPhone. La biblioteca vive en este dispositivo y puede sincronizarse por Wi-Fi con tu PC.</p>
+            <p>StreamHub 2.7 para iPhone. La biblioteca vive en este dispositivo y puede sincronizarse por Wi-Fi con tu PC.</p>
         </details>
     </section>;
 }

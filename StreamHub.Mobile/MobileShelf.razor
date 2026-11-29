@@ -3,7 +3,10 @@
     <section class="m-shelf" aria-label="@Title">
         @if (Title.Length > 0)
         {
-            <header class="m-section-title"><h2>@Title</h2></header>
+            <header class="m-section-title">
+                <h2>@Title</h2>
+                @if (ViewAll.HasDelegate) { <button class="m-text-button" type="button" @onclick="ViewAll">Ver todos</button> }
+            </header>
         }
         <div class="@(Grid ? "m-grid" : "m-rail") @(Ranked ? "m-ranked" : "")">
             @for (var index = 0; index < Items.Count; index++)
@@ -36,4 +39,5 @@
     [Parameter] public Func<LocalTitle, bool>? Seen { get; set; }
     [Parameter] public bool Grid { get; set; }
     [Parameter] public bool Ranked { get; set; }
+    [Parameter] public EventCallback ViewAll { get; set; }
 }

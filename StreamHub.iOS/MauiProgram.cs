@@ -22,6 +22,7 @@ internal static class MauiProgram
         builder.Services.AddSingleton<IDeviceSecrets, KeychainSecrets>();
         builder.Services.AddSingleton<IProviderPlayer, ProviderPlayer>();
         builder.Services.AddSingleton<IPairingScanner, PairingScanner>();
+        builder.Services.AddSingleton<IProfilePhotoPicker, ProfilePhotoPicker>();
         return builder.Build();
     }
 }

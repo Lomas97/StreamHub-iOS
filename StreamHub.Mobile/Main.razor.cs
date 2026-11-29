@@ -188,6 +188,12 @@ public sealed partial class Main
             resetScroll = false;
             await JS.InvokeVoidAsync("streamHubMobile.scrollTop");
         }
+        if (observeCatalogTail && CurrentCatalog is { More: true, Loading: false, Error: null } listing)
+        {
+            observeCatalogTail = false;
+            callback ??= DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("streamHubMobile.observeCatalog", catalogTail, callback, listing.Id, listing.Page);
+        }
         if (!registerPlayer || source is null) return;
         registerPlayer = false;
         callback ??= DotNetObjectReference.Create(this);
@@ -199,6 +205,7 @@ public sealed partial class Main
         operation?.Cancel();
         view = tab;
         resetScroll = true;
+        observeCatalogTail = false;
         notice = null;
         sheet = null;
         ResetPlayer();
@@ -262,36 +269,6 @@ public sealed partial class Main
         subtitles = [];
         IntroSegment = null;
         session = "";
-    }
-
-    private Task ExploreAsync(string kind)
-    {
-        Switch(kind);
-        return BrowseAsync(async ct => (await Catalog.DiscoverAsync(kind, State.Profile.Language, State.Profile.Region, ct: ct)).Results, kind);
-    }
-
-    private async Task BrowseAsync(Func<CancellationToken, Task<IEnumerable<MediaSummary>>> load, string? kind)
-    {
-        if (string.IsNullOrWhiteSpace(Configuration[MobileServices.TmdbKey]))
-        {
-            ShowSettings();
-            notice = "Introduce el token de lectura de TMDB para activar el catálogo.";
-            return;
-        }
-        var ct = Start();
-        titles = [];
-        notice = "Cargando catálogo…";
-        try
-        {
-            var results = await load(ct);
-            ct.ThrowIfCancellationRequested();
-            titles = results.Where(item => !item.Adult && item.Id > 0 &&
-                (kind is not null || item.MediaType is "movie" or "tv"))
-                .Select(item => LocalTitle.From(item, kind ?? "movie")).ToArray();
-            notice = titles.Count == 0 ? "No hay resultados." : null;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        catch (TmdbException ex) when (!ct.IsCancellationRequested) { CatalogError(ex); }
     }
 
     private async Task OpenAsync(LocalTitle title, int? requestedSeason = null, int? requestedEpisode = null)
@@ -500,6 +477,7 @@ public sealed partial class Main
         region = State.Profile.Region;
         profilePlaybackLanguage = State.Profile.PreferredPlaybackLanguage ?? "en-US";
         syncPairing = "";
+        photoStatus = null;
     }
 
     private async Task SwitchProfileAsync(ChangeEventArgs args)

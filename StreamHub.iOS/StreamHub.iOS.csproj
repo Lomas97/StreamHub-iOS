@@ -10,8 +10,8 @@
     <Nullable>enable</Nullable>
     <ApplicationTitle>StreamHub</ApplicationTitle>
     <ApplicationId>app.streamhub.mobile</ApplicationId>
-    <ApplicationDisplayVersion>2.6.1</ApplicationDisplayVersion>
-    <ApplicationVersion>9</ApplicationVersion>
+    <ApplicationDisplayVersion>2.7</ApplicationDisplayVersion>
+    <ApplicationVersion>10</ApplicationVersion>
     <SupportedOSPlatformVersion>16.0</SupportedOSPlatformVersion>
     <MtouchLink>None</MtouchLink>
     <UseInterpreter>true</UseInterpreter>

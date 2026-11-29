@@ -7,6 +7,10 @@ public interface ITmdbClient
     Task<TmdbConfiguration> GetConfigurationAsync(CancellationToken ct = default);
     Task<TmdbPage<MediaSummary>> GetTrendingAsync(string mediaType, string language, CancellationToken ct = default);
     Task<TmdbPage<MediaSummary>> DiscoverAsync(string mediaType, string language, string region, IEnumerable<int>? providerIds = null, int? genreId = null, int page = 1, string? extraQuery = null, CancellationToken ct = default);
+    Task<IReadOnlyList<Genre>> GetGenresAsync(string mediaType, string language, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<Genre>>([]);
+    Task<IReadOnlyList<WatchProvider>> GetCatalogPlatformsAsync(string mediaType, string language, string region, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<WatchProvider>>([]);
     Task<MediaSummary?> FindMovieByImdbAsync(string id, string language, CancellationToken ct = default) =>
         Task.FromResult<MediaSummary?>(null);
     Task<MediaDetail?> GetDetailAsync(string mediaType, int id, string language, CancellationToken ct = default);
