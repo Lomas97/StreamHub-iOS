@@ -8,7 +8,7 @@ namespace StreamHub.Mobile;
 
 public sealed partial class Main
 {
-    private string view = "home", heading = "Inicio", search = "", detailType = "movie";
+    private string view = "home", detailType = "movie";
     private string profileName = "", language = "es-ES", region = "ES";
     private string profilePlaybackLanguage = "en-US", syncAddress = "", syncPairing = "";
     private string? syncStatus;
@@ -33,6 +33,8 @@ public sealed partial class Main
     private bool registerPlayer;
     private DotNetObjectReference<Main>? callback;
     private CancellationTokenSource? operation;
+    private PlaybackSegment? IntroSegment;
+    private bool resetScroll;
     private string SubtitleLookupLanguage => preferredSubtitle == "off" ? "es" : preferredSubtitle;
     private bool ShowContinue => State.Data.Experience.GetValueOrDefault(State.Profile.Id)?.Sections?.Any(item =>
         item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out var id) && id.GetString() == "continue" &&
@@ -152,6 +154,11 @@ public sealed partial class Main
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (resetScroll)
+        {
+            resetScroll = false;
+            await JS.InvokeVoidAsync("streamHubMobile.scrollTop");
+        }
         if (!registerPlayer || source is null) return;
         registerPlayer = false;
         callback ??= DotNetObjectReference.Create(this);
@@ -162,8 +169,9 @@ public sealed partial class Main
     {
         operation?.Cancel();
         view = tab;
-        heading = tab switch { "list" => "Mi lista", "history" => "Historial", _ => "Inicio" };
+        resetScroll = true;
         notice = null;
+        sheet = null;
         ResetPlayer();
     }
 
@@ -219,36 +227,18 @@ public sealed partial class Main
 
     private void ResetPlayer()
     {
+        CancelCountdown();
         source = null;
         options = [];
         subtitles = [];
+        IntroSegment = null;
         session = "";
-    }
-
-    private Task HomeAsync()
-    {
-        Switch("home");
-        return BrowseAsync(async ct =>
-        {
-            var response = await Catalog.GetTrendingAsync("all", State.Profile.Language, ct);
-            return response.Results.Where(item => item.MediaType is "movie" or "tv");
-        }, null);
     }
 
     private Task ExploreAsync(string kind)
     {
-        Switch("explore");
-        heading = kind == "tv" ? "Series" : "Películas";
+        Switch(kind);
         return BrowseAsync(async ct => (await Catalog.DiscoverAsync(kind, State.Profile.Language, State.Profile.Region, ct: ct)).Results, kind);
-    }
-
-    private Task SearchAsync()
-    {
-        var text = search.Trim();
-        if (text.Length == 0) return HomeAsync();
-        Switch("search");
-        heading = $"Resultados de {text}";
-        return BrowseAsync(async ct => (await Catalog.SearchMultiAsync(text, State.Profile.Language, ct: ct)).Results, null);
     }
 
     private async Task BrowseAsync(Func<CancellationToken, Task<IEnumerable<MediaSummary>>> load, string? kind)
@@ -277,12 +267,16 @@ public sealed partial class Main
 
     private async Task OpenAsync(LocalTitle title, int? requestedSeason = null, int? requestedEpisode = null)
     {
+        if (title.Type == "person") { await OpenPersonAsync(title); return; }
+        RememberReturn();
         Switch("detail");
         detail = null;
         detailType = title.Type;
         watchProviders = null;
         episodes = [];
-        heading = title.Name;
+        detailLogo = null;
+        related = [];
+        expanded = false;
         notice = "Cargando ficha…";
         var ct = Start();
         try
@@ -296,16 +290,16 @@ public sealed partial class Main
             {
                 var seasons = item.Seasons ?? [];
                 var selected = seasons.FirstOrDefault(value => value.SeasonNumber == requestedSeason) ??
+                    seasons.FirstOrDefault(value => value.SeasonNumber > 0 && !SeasonComplete(value)) ??
                     seasons.FirstOrDefault(value => value.SeasonNumber > 0) ?? seasons.FirstOrDefault();
                 episode = 0;
                 if (selected is not null)
                     await ReadSeasonAsync(selected.SeasonNumber, requestedEpisode, ct);
             }
             ct.ThrowIfCancellationRequested();
-            if (title.Type == "movie" || requestedEpisode is > 0 && episode == requestedEpisode)
+            _ = LoadDetailExtrasAsync(item, title.Type, ct);
+            if (requestedEpisode is > 0 && episode == requestedEpisode)
                 await PlayAsync();
-            else
-                watchProviders = await Catalog.GetWatchProvidersAsync(title.Type, title.Id, State.Profile.Region, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (TmdbException ex) when (!ct.IsCancellationRequested) { CatalogError(ex); }
@@ -320,9 +314,8 @@ public sealed partial class Main
         episode = episodes.FirstOrDefault(item => item.EpisodeNumber == requested)?.EpisodeNumber ?? 0;
     }
 
-    private async Task ChangeSeasonAsync(ChangeEventArgs args)
+    private async Task ChangeSeasonAsync(int number)
     {
-        if (!int.TryParse(args.Value?.ToString(), out var number)) return;
         ResetPlayer();
         episodes = [];
         episode = 0;
@@ -332,9 +325,9 @@ public sealed partial class Main
         catch (TmdbException ex) when (!ct.IsCancellationRequested) { CatalogError(ex); }
     }
 
-    private async Task ChangeEpisode(ChangeEventArgs args)
+    private async Task ChangeEpisode(int number)
     {
-        if (!int.TryParse(args.Value?.ToString(), out var number)) return;
+        if (!episodes.Any(item => item.EpisodeNumber == number && IsAired(item))) return;
         operation?.Cancel();
         episode = number;
         ResetPlayer();
@@ -369,6 +362,7 @@ public sealed partial class Main
             if (options.Length > 0)
             {
                 Select(0);
+                if (source?.Mode == PlaybackMode.Direct) _ = LoadIntroAsync(query: PlaybackQuery(), playbackSession: session, ct);
                 notice = null;
                 await OpenProviderAsync();
             }
@@ -390,7 +384,14 @@ public sealed partial class Main
     private async Task OpenProviderAsync()
     {
         if (source is not { Mode: PlaybackMode.Embed, Url: { } url } embed) return;
-        try { await ProviderPlayer.OpenAsync(url, embed.Provider ?? "Reproductor"); }
+        var current = session;
+        var resume = CurrentPosition is { Percent: > 0 and < 100 } previous ? previous.Seconds : 0;
+        try { await ProviderPlayer.OpenAsync(url, embed.Provider ?? "Reproductor", new(resume, (seconds, duration, ended) =>
+            InvokeAsync(async () =>
+            {
+                await SavePlaybackProgressAsync(current, seconds * 100 / duration, ended, seconds, duration, 0);
+                StateHasChanged();
+            }))); }
         catch (InvalidOperationException) { notice = "No se pudo abrir la vista del proveedor."; }
     }
 
@@ -401,11 +402,14 @@ public sealed partial class Main
         catch (InvalidOperationException) { notice = "No se pudo abrir la fuente en el reproductor nativo."; }
     }
 
-    private async Task ChangeSource(ChangeEventArgs args)
+    private async Task ChangeSource(int index)
     {
-        if (int.TryParse(args.Value?.ToString(), out var index) && index >= 0 && index < options.Length)
+        if (index >= 0 && index < options.Length)
         {
+            sheet = null;
             Select(index);
+            if (source?.Mode == PlaybackMode.Direct)
+                _ = LoadIntroAsync(PlaybackQuery(), session, operation?.Token ?? CancellationToken.None);
             await OpenProviderAsync();
         }
     }
@@ -436,20 +440,15 @@ public sealed partial class Main
         }
     }
 
-    private LocalPlayback? CurrentPosition => detail is null ? null : State.Recent.FirstOrDefault(item =>
-        item.Title.Type == detailType && item.Title.Id == detail.Id && item.Season == playingEpisode?.Season && item.Episode == playingEpisode?.Number);
+    private LocalPlayback? CurrentPosition => detail is null ? null : Position(LocalTitle.From(detail, detailType),
+        detailType == "tv" ? season : null, detailType == "tv" ? episode : null);
     private bool CurrentIsWatched => CurrentPosition is { Percent: >= 100 };
 
     private async Task ToggleSeenAsync()
     {
-        if (!CurrentIsWatched) { await SavePlaybackProgressAsync(session, 100, true, 0, null, 0); return; }
-        var previous = CurrentPosition!;
-        await State.ChangeAsync(data =>
-        {
-            var history = data.History[State.Profile.Id];
-            var index = history.IndexOf(previous);
-            if (index >= 0) history[index] = previous with { Seconds = 0, Percent = 0, Date = DateTimeOffset.UtcNow };
-        });
+        if (detail is null || detailType == "tv" && episode <= 0) return;
+        await MarkAsync(LocalTitle.From(detail, detailType), detailType == "tv" ? season : null,
+            detailType == "tv" ? episode : null, !CurrentIsWatched);
     }
 
     [JSInvokable]
@@ -461,6 +460,7 @@ public sealed partial class Main
         await State.RecordAsync(State.Profile.Id, new(LocalTitle.From(detail, detailType), playingEpisode?.Season,
             playingEpisode?.Number, seconds is { } value && double.IsFinite(value) ? Math.Max(0, value) : 0,
             ended ? 100 : Math.Clamp(percent, 0, 99.9), date, duration));
+        if (ended && source?.Mode == PlaybackMode.Direct) await CountDownAsync(playback);
     }
 
     private void ShowSettings()
@@ -555,5 +555,6 @@ public sealed partial class Main
         operation?.Cancel();
         operation?.Dispose();
         callback?.Dispose();
+        countdown?.Cancel();
     }
 }

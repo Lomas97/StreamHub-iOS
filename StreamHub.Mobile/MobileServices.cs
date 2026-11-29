@@ -8,9 +8,12 @@ namespace StreamHub.Mobile;
 
 public interface IProviderPlayer
 {
-    Task OpenAsync(Uri url, string title);
+    Task OpenAsync(Uri url, string title, ProviderPlayback? playback = null);
     Task OpenNativeAsync(Uri url, double seconds);
+    void SelectionFeedback() { }
 }
+
+public sealed record ProviderPlayback(double ResumeSeconds, Func<double, double, bool, Task> Progress);
 
 public static class MobileServices
 {
@@ -46,6 +49,7 @@ public static class MobileServices
         services.AddTransient<MobileSources>();
         services.AddSingleton<SubDlClient>();
         services.AddSingleton<OpenSubtitlesClient>();
+        services.AddHttpClient<IntroDbClient>(client => client.Timeout = TimeSpan.FromSeconds(5)).RemoveAllLoggers();
         services.AddHttpClient<MobileLibrarySync>(client => client.Timeout = TimeSpan.FromSeconds(8))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
             .RemoveAllLoggers();

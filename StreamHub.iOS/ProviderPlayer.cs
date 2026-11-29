@@ -2,6 +2,8 @@ using Foundation;
 using AVFoundation;
 using AVKit;
 using CoreMedia;
+using System.Globalization;
+using System.Text.Json;
 using StreamHub.Mobile;
 using UIKit;
 using WebKit;
@@ -10,6 +12,10 @@ namespace StreamHub.iOS;
 
 internal sealed class ProviderPlayer : IProviderPlayer
 {
+    public void SelectionFeedback()
+    {
+        if (HapticFeedback.Default.IsSupported) HapticFeedback.Default.Perform(HapticFeedbackType.Click);
+    }
     public Task OpenNativeAsync(Uri url, double seconds) => MainThread.InvokeOnMainThreadAsync(() =>
     {
         VerifyUrl(url);
@@ -21,12 +27,12 @@ internal sealed class ProviderPlayer : IProviderPlayer
         parent.PresentViewController(controller, true, av.Play);
     });
 
-    public Task OpenAsync(Uri url, string title)
+    public Task OpenAsync(Uri url, string title, ProviderPlayback? playback = null)
     {
         VerifyUrl(url);
         return MainThread.InvokeOnMainThreadAsync(() =>
         {
-            CurrentWindow().PresentViewController(new ProviderView(url, title), true, null);
+            CurrentWindow().PresentViewController(new ProviderView(url, title, playback), true, null);
         });
     }
 
@@ -57,13 +63,18 @@ internal sealed class NativeMediaController : AVPlayerViewController
     }
 }
 
-internal sealed class ProviderView(Uri url, string title) : UIViewController
+internal sealed class ProviderView(Uri url, string title, ProviderPlayback? playback) : UIViewController
 {
     private WKWebView? browser;
     private ProviderNavigation? navigation;
+    private WKUIDelegate? windowPolicy;
     private UILabel? status;
     private int? documentStatus;
     private string? navigationIssue;
+    private NSTimer? monitor;
+    private double lastPosition = -1;
+    private bool lastEnded;
+    private bool resuming;
 
     public override void ViewDidLoad()
     {
@@ -73,7 +84,9 @@ internal sealed class ProviderView(Uri url, string title) : UIViewController
         var close = UIButton.FromType(UIButtonType.System);
         close.SetTitle("Volver", UIControlState.Normal);
         close.TouchUpInside += (_, _) => DismissViewController(true, null);
-        var heading = new UILabel { Text = title, TextColor = UIColor.White, TextAlignment = UITextAlignment.Right };
+        var heading = new UILabel { Text = title, TextColor = UIColor.White, TextAlignment = UITextAlignment.Center,
+            LineBreakMode = UILineBreakMode.TailTruncation };
+        heading.SetContentCompressionResistancePriority(UILayoutPriority.DefaultLow, UILayoutConstraintAxis.Horizontal);
         var controls = new UIStackView(new UIView[] { close, heading }) { Distribution = UIStackViewDistribution.Fill, Spacing = 12 };
         var check = UIButton.FromType(UIButtonType.System);
         check.SetTitle("Copiar AirPlay", UIControlState.Normal);
@@ -85,9 +98,19 @@ internal sealed class ProviderView(Uri url, string title) : UIViewController
         {
             WebsiteDataStore = WKWebsiteDataStore.NonPersistentDataStore,
             AllowsInlineMediaPlayback = true,
-            AllowsAirPlayForMediaPlayback = true
+            AllowsAirPlayForMediaPlayback = true,
+            AllowsPictureInPictureMediaPlayback = true
         };
+        config.Preferences.JavaScriptCanOpenWindowsAutomatically = false;
+        if (OperatingSystem.IsIOSVersionAtLeast(16))
+            config.Preferences.ElementFullscreenEnabled = true;
+        if (url.IdnHost == "koddo.to")
+            config.UserContentController.AddUserScript(new WKUserScript(new NSString(ProviderPresentation.Koddo),
+                WKUserScriptInjectionTime.AtDocumentEnd, true));
         browser = new WKWebView(CoreGraphics.CGRect.Empty, config) { BackgroundColor = UIColor.Black };
+        if (url.IdnHost == "koddo.to") browser.ScrollView.ScrollEnabled = false;
+        windowPolicy = new ProviderWindowPolicy();
+        browser.UIDelegate = windowPolicy;
         navigation = new ProviderNavigation(url.IdnHost,
             code => documentStatus = code,
             issue => { navigationIssue = issue; Report(issue); });
@@ -110,16 +133,24 @@ internal sealed class ProviderView(Uri url, string title) : UIViewController
         using var address = new NSUrl(url.AbsoluteUri);
         using var request = new NSUrlRequest(address);
         browser.LoadRequest(request);
+        if (playback is not null) monitor = NSTimer.CreateRepeatingScheduledTimer(TimeSpan.FromSeconds(4), _ => SamplePlayback());
     }
 
     public override void ViewDidDisappear(bool animated)
     {
         base.ViewDidDisappear(animated);
         if (!IsBeingDismissed && PresentingViewController is not null) return;
+        monitor?.Invalidate();
+        monitor?.Dispose();
+        monitor = null;
+        SamplePlayback();
         browser?.StopLoading();
         if (browser is not null) browser.NavigationDelegate = null;
+        if (browser is not null) browser.UIDelegate = null;
         navigation?.Dispose();
+        windowPolicy?.Dispose();
         navigation = null;
+        windowPolicy = null;
     }
 
     private void Report(string text)
@@ -127,6 +158,44 @@ internal sealed class ProviderView(Uri url, string title) : UIViewController
         if (status is null) return;
         status.Text = text;
         status.Hidden = false;
+    }
+
+    private void SamplePlayback()
+    {
+        if (playback is null || browser is null) return;
+        browser.EvaluateJavaScript("""
+            (() => {
+                const videos = [...document.querySelectorAll('video')];
+                const video = videos.find(v => !v.paused && v.readyState > 1) || videos.find(v => v.currentTime > 0 && v.readyState > 1);
+                return JSON.stringify(video && Number.isFinite(video.duration) && video.duration > 0
+                    ? [video.currentTime, video.duration, video.ended] : null);
+            })()
+            """, async (value, _) =>
+        {
+            if (value is not NSString text) return;
+            try
+            {
+                using var data = JsonDocument.Parse(text.ToString());
+                if (data.RootElement.ValueKind != JsonValueKind.Array || data.RootElement.GetArrayLength() != 3) return;
+                var seconds = data.RootElement[0].GetDouble();
+                var duration = data.RootElement[1].GetDouble();
+                var ended = data.RootElement[2].GetBoolean();
+                if (seconds <= 0 || duration <= 0 || seconds > duration) return;
+                if (!resuming && monitor is not null && playback.ResumeSeconds > seconds + 8 && playback.ResumeSeconds < duration)
+                {
+                    resuming = true;
+                    var target = playback.ResumeSeconds.ToString("R", CultureInfo.InvariantCulture);
+                    browser?.EvaluateJavaScript($"(() => {{ const v = [...document.querySelectorAll('video')].find(x => !x.paused && x.readyState > 1); if (v) v.currentTime = {target}; }})()", (_, _) => { });
+                    return;
+                }
+                resuming = true;
+                if (seconds == lastPosition && ended == lastEnded) return;
+                lastPosition = seconds;
+                lastEnded = ended;
+                await playback.Progress(seconds, duration, ended);
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or ObjectDisposedException or IOException) { }
+        });
     }
 
     private void CheckVideo()
@@ -158,6 +227,12 @@ internal sealed class ProviderView(Uri url, string title) : UIViewController
     }
 }
 
+internal sealed class ProviderWindowPolicy : WKUIDelegate
+{
+    public override WKWebView? CreateWebView(WKWebView webView, WKWebViewConfiguration configuration,
+        WKNavigationAction navigationAction, WKWindowFeatures windowFeatures) => null;
+}
+
 internal sealed class ProviderNavigation(string host, Action<int> status, Action<string> report) : WKNavigationDelegate
 {
     public override void DecidePolicy(WKWebView webView, WKNavigationAction action, Action<WKNavigationActionPolicy> decide)
@@ -185,7 +260,7 @@ internal sealed class ProviderNavigation(string host, Action<int> status, Action
             status((int)http.StatusCode);
             if (http.StatusCode >= 400) report($"{host} respondió HTTP {http.StatusCode}.");
         }
-        decide(WKNavigationResponsePolicy.Allow);
+        decide(response.CanShowMimeType ? WKNavigationResponsePolicy.Allow : WKNavigationResponsePolicy.Cancel);
     }
 
     public override void DidFailProvisionalNavigation(WKWebView webView, WKNavigation navigation, NSError error)

@@ -12,11 +12,13 @@ public interface IDeviceSecrets
 
 public sealed record LocalProfile(int Id, string Name, string Language = "es-ES", string Region = "ES",
     string? AvatarKey = null, string? Avatar = null, bool KidProfile = false, string? PreferredPlaybackLanguage = null);
-public sealed record LocalTitle(string Type, int Id, string Name, string? Poster)
+public sealed record LocalTitle(string Type, int Id, string Name, string? Poster,
+    string? Backdrop = null, string? Year = null, double Rating = 0)
 {
     public static LocalTitle From(MediaSummary item, string fallback) => new(
-        item.MediaType is "movie" or "tv" ? item.MediaType : fallback,
-        item.Id, item.DisplayTitle, item.PosterPath);
+        item.MediaType is "movie" or "tv" or "person" ? item.MediaType : fallback,
+        item.Id, item.DisplayTitle, item.MediaType == "person" ? item.ProfilePath : item.PosterPath,
+        item.BackdropPath, item.DisplayDate is { Length: >= 4 } date ? date[..4] : null, item.VoteAverage);
 }
 public sealed record LocalPlayback(LocalTitle Title, int? Season, int? Episode, double Seconds, double Percent, DateTimeOffset Date,
     double? DurationSeconds = null, bool HiddenFromContinue = false);
@@ -44,6 +46,9 @@ public sealed class LocalData
     public Dictionary<string, JsonElement> PreviousPreferences { get; set; } = [];
     public Dictionary<string, JsonElement> Snapshot { get; set; } = [];
     public Dictionary<int, LibrarySyncSnapshot> SyncBaseline { get; set; } = [];
+    public Dictionary<int, List<string>> Searches { get; set; } = [];
+    public Dictionary<int, bool> AutoNext { get; set; } = [];
+    public HashSet<int> ReducedMotion { get; set; } = [];
 }
 
 public sealed class LocalState(string directory)
