@@ -23,6 +23,15 @@
 
 .rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(9rem, 14vw, 15rem), 1fr)); gap: 1.25rem; padding: 1rem .5rem; }
 .rejilla .media-card { width: 100%; }
+.card-viewed {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+    color: var(--accent, #89f0c0);
+    font-weight: 700;
+    font-size: .78rem;
+}
 
 .titulo-centro { text-align: center; margin: 1rem 0 2rem; }
 .estado-error { background: #3a1212; border-radius: var(--radius); padding: 1rem 1.5rem; margin: 1rem 0; }

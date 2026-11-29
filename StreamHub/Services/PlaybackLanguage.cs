@@ -1,0 +1,34 @@
+using System.Globalization;
+
+namespace StreamHub.Services;
+
+internal static class PlaybackLanguage
+{
+    internal static bool IsSpanish(string? original) =>
+        string.Equals(original?.Split('-', 2)[0], "es", StringComparison.OrdinalIgnoreCase);
+
+    internal static string Default(string? original) => IsSpanish(original) ? "es-ES" : "en-US";
+    internal static bool IsPreference(string? value) => value is "es-ES" or "en-US" or "es-MX";
+
+    internal static string OriginalLabel(string? original) => original?.ToLowerInvariant() switch
+    {
+        "es" or "es-es" => "Español",
+        "en" => "Inglés",
+        "ko" => "Coreano",
+        "ja" => "Japonés",
+        "th" => "Tailandés",
+        "zh" => "Chino",
+        "fr" => "Francés",
+        "it" => "Italiano",
+        "de" => "Alemán",
+        "pt" => "Portugués",
+        null or "" => "Sin indicar",
+        _ => NativeName(original)
+    };
+
+    private static string NativeName(string original)
+    {
+        try { return CultureInfo.GetCultureInfo(original).NativeName; }
+        catch (CultureNotFoundException) { return "Sin indicar"; }
+    }
+}

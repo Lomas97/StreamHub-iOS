@@ -9,6 +9,7 @@ namespace StreamHub.Mobile;
 public interface IProviderPlayer
 {
     Task OpenAsync(Uri url, string title);
+    Task OpenNativeAsync(Uri url, double seconds);
 }
 
 public static class MobileServices
@@ -45,6 +46,9 @@ public static class MobileServices
         services.AddTransient<MobileSources>();
         services.AddSingleton<SubDlClient>();
         services.AddSingleton<OpenSubtitlesClient>();
+        services.AddHttpClient<MobileLibrarySync>(client => client.Timeout = TimeSpan.FromSeconds(8))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            .RemoveAllLoggers();
         foreach (var host in new[] { SubDlClient.SearchHost, SubDlClient.DownloadHost, OpenSubtitlesClient.ApiHost, OpenSubtitlesClient.FileHost })
             services.AddHttpClient(host, client => client.Timeout = TimeSpan.FromSeconds(8))
                 .ConfigurePrimaryHttpMessageHandler(() => CuevanaHttpTransport.CreateFor(host)).RemoveAllLoggers();

@@ -14,6 +14,8 @@ public class Profile
     public string? AvatarImage { get; set; }
     public string Language { get; set; } = "es-ES";
     public string Region { get; set; } = "ES";
+    public string? PreferredPlaybackLanguage { get; set; }
+    public string SyncId { get; set; } = Guid.NewGuid().ToString("N");
 
     public List<UserProvider> Providers { get; set; } = [];
     public List<WatchlistItem> Watchlist { get; set; } = [];

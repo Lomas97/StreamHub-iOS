@@ -1,5 +1,6 @@
 using System.Text.Json;
 using StreamHub.Models;
+using StreamHub.Services;
 
 namespace StreamHub.Mobile;
 
@@ -10,7 +11,7 @@ public interface IDeviceSecrets
 }
 
 public sealed record LocalProfile(int Id, string Name, string Language = "es-ES", string Region = "ES",
-    string? AvatarKey = null, string? Avatar = null, bool KidProfile = false);
+    string? AvatarKey = null, string? Avatar = null, bool KidProfile = false, string? PreferredPlaybackLanguage = null);
 public sealed record LocalTitle(string Type, int Id, string Name, string? Poster)
 {
     public static LocalTitle From(MediaSummary item, string fallback) => new(
@@ -42,6 +43,7 @@ public sealed class LocalData
     public Dictionary<int, LocalStatistics> Statistics { get; set; } = [];
     public Dictionary<string, JsonElement> PreviousPreferences { get; set; } = [];
     public Dictionary<string, JsonElement> Snapshot { get; set; } = [];
+    public Dictionary<int, LibrarySyncSnapshot> SyncBaseline { get; set; } = [];
 }
 
 public sealed class LocalState(string directory)
@@ -57,6 +59,13 @@ public sealed class LocalState(string directory)
     public IReadOnlyList<LocalCollection> Collections => Data.Collections.GetValueOrDefault(Profile.Id) ?? [];
 
     private static readonly JsonSerializerOptions Json = JsonSerializerOptions.Web;
+
+    internal async Task<T> ReadAsync<T>(Func<LocalData, T> read, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try { return read(Data); }
+        finally { gate.Release(); }
+    }
 
     public async Task LoadAsync()
     {

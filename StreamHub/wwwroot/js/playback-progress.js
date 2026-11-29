@@ -28,7 +28,7 @@
             video.currentTime = Math.min(player.seconds ?? video.duration * player.progress / 100, video.duration);
     }
 
-    function report(media, time, duration, force, ended, playing, rate = 1) {
+    function report(media, time, duration, force, ended, playing, rate = 1, retry = true) {
         const player = stateFor(media);
         if (!player || player.finished || (!ended && (!Number.isFinite(time) || time <= 0 ||
             !Number.isFinite(duration) || duration <= 0))) return;
@@ -43,11 +43,21 @@
         player.sample = { media, at: now, time, playing };
         player.progress = ended ? 100 : Math.min(94.9, time * 100 / duration);
         if (Number.isFinite(time)) player.seconds = time;
-        if (!force && player.lastSent && now - player.lastSent < 10000) return;
+        if (!force && player.lastSent && now - player.lastSent < 5000) return;
         player.lastSent = now;
         player.finished = ended;
-        void player.callback.invokeMethodAsync('SavePlaybackProgressAsync', player.session, player.progress, ended, Number.isFinite(time) ? time : null,
+        const session = player.session;
+        void player.callback.invokeMethodAsync('SavePlaybackProgressAsync', session, player.progress, ended, Number.isFinite(time) ? time : null,
             Number.isFinite(duration) ? duration : null, player.effective)
+            .then(saved => {
+                if (saved !== false || !ended || player.session !== session) return;
+                player.finished = false;
+                if (retry && media.isConnected)
+                    setTimeout(() => {
+                        if (media.isConnected && stateFor(media)?.session === session)
+                            report(media, time, duration, true, true, false, rate, false);
+                    }, 1200);
+            })
             .catch(() => { /* The Blazor circuit may have closed. */ });
     }
 
@@ -91,10 +101,33 @@
         }, true);
     }
 
-    document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) return;
+    function flushVisiblePlayers() {
         for (const video of document.querySelectorAll('.inline-playback-screen > video'))
             report(video, video.currentTime, video.duration, true, false, !video.paused, Math.max(.1, video.playbackRate));
+    }
+    window.addEventListener('pagehide', flushVisiblePlayers);
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) flushVisiblePlayers();
+    });
+
+    window.addEventListener('message', event => {
+        if (event.origin !== 'https://koddo.to' || !window.streamHubDesktopPopupGuard ||
+            event.data?.kind !== 'streamhub-koddo-playback') return;
+        const frame = [...document.querySelectorAll('iframe[name="streamhub-koddo"][data-player-frame]')]
+            .find(candidate => candidate.contentWindow === event.source);
+        if (!frame) return;
+        const data = event.data;
+        const player = stateFor(frame);
+        if (!player) return;
+        if (data.event === 'ready' && !player.restored.has(frame) && Number.isFinite(data.duration) && data.duration > 0) {
+            player.restored.add(frame);
+            const seconds = player.seconds ?? data.duration * player.progress / 100;
+            if (player.progress > 0 && player.progress < 95 && seconds > 0 && seconds < data.duration)
+                frame.contentWindow.postMessage({ kind: 'streamhub-koddo-resume', seconds }, event.origin);
+        }
+        if (!['timeupdate', 'pause', 'ended'].includes(data.event)) return;
+        report(frame, data.time, data.duration, data.event !== 'timeupdate', data.event === 'ended',
+            data.playing === true, Number.isFinite(data.rate) && data.rate > 0 ? data.rate : 1);
     });
 
     window.streamHubPlaybackProgress = {

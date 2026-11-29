@@ -5,6 +5,7 @@
 @inject PersonalSeed Seed
 @inject IConfiguration Configuration
 @inject IProviderPlayer ProviderPlayer
+@inject MobileLibrarySync LibrarySync
 @inject MobileSources Sources
 @inject SubDlClient SubDl
 @inject OpenSubtitlesClient OpenSubs
@@ -41,7 +42,6 @@ else
     <button type="button" @onclick='() => ExploreAsync("tv")'>Series</button>
     <button type="button" @onclick='() => OpenLibraryAsync("list")'>Mi lista</button>
     <button type="button" @onclick='() => OpenLibraryAsync("history")'>Historial</button>
-    <button type="button" @onclick='() => Switch("stats")'>Estadísticas</button>
 </nav>
 <main class="mobile-main">
     <form class="mobile-search" @onsubmit="SearchAsync" @onsubmit:preventDefault>
@@ -63,9 +63,21 @@ else
                     <option value="es-ES">Español</option><option value="es-MX">Español (México)</option><option value="en-US">Inglés</option>
                 </select></label>
                 <label>Región <input class="campo" maxlength="2" @bind="region" /></label>
+                <label>Idioma de reproducción <select class="campo" @bind="profilePlaybackLanguage">
+                    <option value="es-ES">Castellano</option><option value="en-US">VOSE</option><option value="es-MX">Latino</option>
+                </select></label>
             </div>
             <button class="btn-tv" @onclick="SaveProfileAsync">Guardar perfil</button>
             <button class="btn-tv sutil" @onclick="AddProfileAsync">Crear perfil</button>
+        </section>
+        <section class="mobile-panel">
+            <h2>Sincronización con mi PC</h2>
+            <label>Dirección HTTPS <input class="campo" type="url" autocomplete="off" @bind="syncAddress" /></label>
+            <label>Código del perfil <input class="campo" type="password" autocomplete="off" @bind="syncPairing" /></label>
+            <button type="button" class="btn-tv" @onclick="ConnectSyncAsync">Vincular</button>
+            <button type="button" class="btn-tv sutil" @onclick="() => SyncNowAsync()">Sincronizar ahora</button>
+            <button type="button" class="btn-tv sutil" @onclick="DisconnectSyncAsync">Desvincular</button>
+            @if (syncStatus is not null) { <p role="status">@syncStatus</p> }
         </section>
         <section class="mobile-panel">
             <h2>Catálogo y subtítulos</h2>
@@ -136,8 +148,10 @@ else
                 <div class="mobile-actions">
                     <button type="button" class="btn-tv sutil" data-airplay hidden>AirPlay</button>
                     @if (source.Mode == PlaybackMode.Direct)
+                    { <button type="button" class="btn-tv sutil" @onclick="OpenNativeAsync">AirPlay nativo</button> }
+                    @if (source.Mode == PlaybackMode.Direct)
                     { <button class="btn-tv sutil" @onclick="LoadSubtitlesAsync">Buscar subtítulos</button> }
-                    <button class="btn-tv sutil" @onclick="MarkSeenAsync">Marcar visto</button>
+                    <button class="btn-tv sutil" @onclick="ToggleSeenAsync">@(CurrentIsWatched ? "Desmarcar visto" : "Marcar visto")</button>
                 </div>
             </section>
         }
