@@ -16,10 +16,7 @@ internal sealed class PairingScanner : IPairingScanner
              !await AVCaptureDevice.RequestAccessForMediaTypeAsync(AVAuthorizationMediaType.Video)))
             throw new InvalidOperationException("Activa Cámara para StreamHub en Ajustes del iPhone o pega el código del PC.");
 
-        var parent = UIApplication.SharedApplication.ConnectedScenes.OfType<UIWindowScene>()
-            .SelectMany(scene => scene.Windows).FirstOrDefault(window => window.IsKeyWindow)?.RootViewController;
-        if (parent is null || parent.PresentedViewController is not null)
-            throw new InvalidOperationException("La cámara no pudo abrirse. Cierra cualquier aviso y vuelve a pulsar Escanear QR.");
+        var parent = await ActiveWindowAsync();
 
         using var device = AVCaptureDevice.GetDefaultDevice(AVMediaTypes.Video);
         using var input = device is null ? null : AVCaptureDeviceInput.FromDevice(device, out _);
@@ -37,6 +34,20 @@ internal sealed class PairingScanner : IPairingScanner
         parent.PresentViewController(scanner, true, null);
         return await scanner.Result;
     });
+
+    private static async Task<UIViewController> ActiveWindowAsync()
+    {
+        // The camera permission alert can finish before the app has become active again.
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            var root = UIApplication.SharedApplication.ConnectedScenes.OfType<UIWindowScene>()
+                .Where(scene => scene.ActivationState == UISceneActivationState.ForegroundActive)
+                .SelectMany(scene => scene.Windows).FirstOrDefault(window => window.IsKeyWindow)?.RootViewController;
+            if (root is { PresentedViewController: null } && root.ViewIfLoaded?.Window is not null) return root;
+            await Task.Delay(100);
+        }
+        throw new InvalidOperationException("La cámara no pudo abrirse. Cierra cualquier aviso y vuelve a pulsar Escanear QR.");
+    }
 
     private sealed class ScannerView(AVCaptureSession session, AVCaptureMetadataOutput output) : UIViewController
     {

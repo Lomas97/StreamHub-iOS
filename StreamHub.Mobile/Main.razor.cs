@@ -129,6 +129,10 @@ public sealed partial class Main
         {
             syncStatus = ex.Message;
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            syncStatus = "El lector de QR no respondió. Puedes vincular pegando el código que muestra el PC.";
+        }
         finally { scanningQr = false; }
     }
 
