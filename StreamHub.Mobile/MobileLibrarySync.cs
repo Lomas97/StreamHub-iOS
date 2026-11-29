@@ -9,7 +9,7 @@ namespace StreamHub.Mobile;
 internal sealed class MobileLibrarySync(HttpClient http, LocalState local, IDeviceSecrets secrets)
 {
     private readonly SemaphoreSlim gate = new(1);
-    private sealed record Link(Uri Address, string Profile, string Token);
+    private sealed record Link(Uri Address, string Profile, string Token, string? Fingerprint = null);
     private sealed record Capture(LocalTitle[] Titles, LocalPlayback[] History, LibrarySyncSnapshot? Baseline);
     private static string Key(int profile) => $"StreamHub:Sync:{profile}";
 
@@ -18,22 +18,20 @@ internal sealed class MobileLibrarySync(HttpClient http, LocalState local, IDevi
     private async Task<Link?> ReadLinkAsync(int profile)
     {
         var value = await secrets.ReadAsync(Key(profile));
-        return value is null ? null : JsonSerializer.Deserialize<Link>(value);
+        return string.IsNullOrEmpty(value) ? null : JsonSerializer.Deserialize<Link>(value);
     }
 
-    public async Task ConfigureAsync(int profile, string address, string pairing)
+    public async Task ConfigureAsync(int profile, string pairing)
     {
-        var sections = pairing.Trim().Split('.');
-        if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out var origin) || origin.Scheme != "https" ||
-            origin.UserInfo.Length != 0 || origin.Query.Length != 0 || origin.Fragment.Length != 0 || origin.AbsolutePath != "/" ||
-            sections.Length != 2 || !Guid.TryParseExact(sections[0], "N", out _) ||
-            sections[1].Length != 64 || !sections[1].All(Uri.IsHexDigit))
-            throw new ArgumentException("Introduce la dirección HTTPS del PC y el código completo.");
+        if (!LanPairingCode.TryParse(pairing, out var code) || code!.Credential.Split('.') is not [var id, var token])
+            throw new ArgumentException("Escanea el QR del perfil o pega el código completo que muestra el PC principal.");
         await gate.WaitAsync();
         try
         {
-            await local.ChangeAsync(data => data.SyncBaseline.Remove(profile));
-            await secrets.WriteAsync(Key(profile), JsonSerializer.Serialize(new Link(origin, sections[0], sections[1])));
+            var previous = await ReadLinkAsync(profile);
+            if (previous?.Profile != id)
+                await local.ChangeAsync(data => data.SyncBaseline.Remove(profile));
+            await secrets.WriteAsync(Key(profile), JsonSerializer.Serialize(new Link(code.Address, id, token, code.Fingerprint)));
         }
         finally { gate.Release(); }
     }
@@ -55,6 +53,15 @@ internal sealed class MobileLibrarySync(HttpClient http, LocalState local, IDevi
         try
         {
             if (await ReadLinkAsync(profile) is not { } link) return null;
+            if (link.Fingerprint is null || LanPairingCode.Origin(link.Address.AbsoluteUri) is null)
+                return "Vuelve a vincular este perfil con el QR Wi-Fi del PC principal.";
+            // Only this private origin uses the certificate fingerprint read from the PC's QR.
+            using var transport = new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false, UseCookies = false, UseProxy = false,
+                SslOptions = new() { RemoteCertificateValidationCallback = (_, cert, _, _) => LanPairingCode.Matches(cert, link.Fingerprint) }
+            };
+            using var pinned = new HttpClient(transport, disposeHandler: false) { Timeout = http.Timeout };
             var send = await local.ReadAsync(data => Read(data, profile), ct);
             var titles = send.Titles.ToDictionary(ToKey);
             var progress = send.History.Select(ToPosition).ToDictionary(row => row.Key);
@@ -69,7 +76,7 @@ internal sealed class MobileLibrarySync(HttpClient http, LocalState local, IDevi
             using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(link.Address, $"api/library-sync/{link.Profile}"));
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", link.Token);
             message.Content = JsonContent.Create(request);
-            using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var response = await pinned.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
             if (response.StatusCode == HttpStatusCode.Unauthorized) return "El PC rechazó el código de vinculación.";
             if (response.StatusCode == HttpStatusCode.Forbidden) return "El PC no autorizó esta conexión.";
             if (!response.IsSuccessStatusCode) return $"El PC respondió HTTP {(int)response.StatusCode}. Se conservaron tus cambios.";

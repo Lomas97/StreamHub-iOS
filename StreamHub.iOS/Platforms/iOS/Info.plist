@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>LSRequiresIPhoneOS</key><true/>
+  <key>NSCameraUsageDescription</key><string>StreamHub usa la cámara para leer el QR de tu PC principal.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>StreamHub se conecta a tu PC para sincronizar tu biblioteca en casa.</string>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>XSAppIconAssets</key><string>Assets.xcassets/streamhub.appiconset</string>
   <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
   <key>UILaunchScreen</key><dict/>

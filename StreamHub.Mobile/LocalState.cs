@@ -135,6 +135,22 @@ public sealed class LocalState(string directory)
         if (existing is { Percent: >= 100 } && position.Percent < 100) return;
         list.RemoveAll(item => item.Title.Type == position.Title.Type && item.Title.Id == position.Title.Id &&
             item.Season == position.Season && item.Episode == position.Episode);
-        list.Insert(0, position);
+        list.Insert(0, position with { HiddenFromContinue = existing?.HiddenFromContinue ?? position.HiddenFromContinue });
     });
+
+    public Task HideFromContinueAsync(LocalTitle title)
+    {
+        var id = Profile.Id;
+        return ChangeAsync(data =>
+        {
+            if (!data.History.TryGetValue(id, out var history)) return;
+            for (var i = 0; i < history.Count; i++)
+            {
+                var item = history[i];
+                if (item.Title.Type == title.Type && item.Title.Id == title.Id && item.Percent is > 0 and < 100 &&
+                    !item.HiddenFromContinue)
+                    history[i] = item with { HiddenFromContinue = true, Date = DateTimeOffset.UtcNow };
+            }
+        });
+    }
 }

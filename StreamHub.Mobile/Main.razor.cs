@@ -10,7 +10,8 @@ public sealed partial class Main
 {
     private string view = "home", detailType = "movie";
     private string profileName = "", language = "es-ES", region = "ES";
-    private string profilePlaybackLanguage = "en-US", syncAddress = "", syncPairing = "";
+    private string profilePlaybackLanguage = "en-US", syncPairing = "";
+    private string? syncAddress;
     private string? syncStatus;
     private CancellationTokenSource? syncLifetime;
     private string tmdb = "", subdl = "", openKey = "", openToken = "";
@@ -100,18 +101,38 @@ public sealed partial class Main
     {
         try
         {
-            await LibrarySync.ConfigureAsync(State.Profile.Id, syncAddress, syncPairing);
+            var profile = State.Profile.Id;
+            await LibrarySync.ConfigureAsync(profile, syncPairing);
             syncPairing = "";
+            syncAddress = await LibrarySync.AddressAsync(profile);
             await SyncNowAsync();
         }
         catch (ArgumentException ex) { syncStatus = ex.Message; }
         catch (Exception) { syncStatus = "No se pudo guardar el código en el llavero."; }
     }
 
+    private async Task ScanSyncAsync()
+    {
+        if (Services.GetService(typeof(IPairingScanner)) is not IPairingScanner scanner) return;
+        var profile = State.Profile.Id;
+        try
+        {
+            var code = await scanner.ScanAsync();
+            if (code is null || profile != State.Profile.Id) return;
+            syncPairing = code;
+            await ConnectSyncAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            syncStatus = "No se pudo leer el QR. Comprueba el permiso de cámara o pega el código del PC.";
+        }
+    }
+
     private async Task DisconnectSyncAsync()
     {
         await LibrarySync.DisconnectAsync(State.Profile.Id);
-        syncAddress = syncPairing = "";
+        syncPairing = "";
+        syncAddress = null;
         syncStatus = "Vínculo borrado. La biblioteca permanece en este iPhone.";
     }
 

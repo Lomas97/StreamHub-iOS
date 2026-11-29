@@ -11,6 +11,7 @@
 @inject OpenSubtitlesClient OpenSubs
 @inject IJSRuntime JS
 @inject IntroDbClient IntroDb
+@inject IServiceProvider Services
 
 @if (importRequired)
 {
@@ -86,6 +87,7 @@ else
                         <div class="m-rail m-wide-rail">
                             @foreach (var entry in Continuing)
                             {
+                                <div class="m-continue-card" @key="(entry.Title.Type, entry.Title.Id)">
                                 <button class="m-continue" @onclick="() => ResumeAsync(entry)">
                                     <span class="m-continue-art">
                                         @if (Art(entry.Title.Backdrop ?? entry.Title.Poster, "w500") is { } art) { <img src="@art" alt="" loading="lazy" /> }
@@ -95,6 +97,11 @@ else
                                     <strong>@entry.Title.Name</strong>
                                     <small>@PlaybackLabel(entry)</small>
                                 </button>
+                                <button class="m-circle m-continue-hide" title="Ocultar de Continuar viendo"
+                                        aria-label="Quitar @entry.Title.Name de Continuar viendo" @onclick="() => State.HideFromContinueAsync(entry.Title)">
+                                    <MobileIcon Name="close" />
+                                </button>
+                                </div>
                             }
                         </div>
                     </section>
@@ -498,15 +505,18 @@ else
         </details>
         <details class="m-setting">
             <summary>Datos y sincronización <MobileIcon Name="clock" /></summary>
-            <label class="m-form-field">Dirección HTTPS <input class="m-input" type="url" autocomplete="off" @bind="syncAddress" /></label>
-            <label class="m-form-field">Código del perfil <input class="m-input" type="password" autocomplete="off" @bind="syncPairing" /></label>
+            <p class="m-meta">En el PC abre Ajustes → PC principal. Conecta el iPhone a la misma red y fotografía el QR de tu perfil.</p>
+            @if (syncAddress is not null) { <p class="m-meta">PC vinculado · @syncAddress</p> }
+            @if (Services.GetService(typeof(IPairingScanner)) is IPairingScanner)
+            { <button class="m-primary" @onclick="ScanSyncAsync">Escanear QR</button> }
+            <label class="m-form-field">O pega el código <input class="m-input" type="password" autocomplete="off" autocorrect="off" spellcheck="false" @bind="syncPairing" /></label>
             <div class="m-actions"><button class="m-primary" @onclick="ConnectSyncAsync">Vincular</button>
                 <button class="m-outline" @onclick="() => SyncNowAsync()">Sincronizar ahora</button><button class="m-text-button" @onclick="DisconnectSyncAsync">Desvincular</button></div>
             @if (syncStatus is not null) { <p role="status">@syncStatus</p> }
         </details>
         <details class="m-setting">
             <summary>Información de la aplicación <MobileIcon Name="right" /></summary>
-            <p>StreamHub 2.5 para iPhone. La biblioteca vive en este dispositivo y puede sincronizarse con tu PC.</p>
+            <p>StreamHub 2.6 para iPhone. La biblioteca vive en este dispositivo y puede sincronizarse por Wi-Fi con tu PC.</p>
         </details>
     </section>;
 }

@@ -21,6 +21,7 @@ internal static class MauiProgram
             Path.Combine(bundle, "streamhub-credentials.seed")));
         builder.Services.AddSingleton<IDeviceSecrets, KeychainSecrets>();
         builder.Services.AddSingleton<IProviderPlayer, ProviderPlayer>();
+        builder.Services.AddSingleton<IPairingScanner, PairingScanner>();
         return builder.Build();
     }
 }
