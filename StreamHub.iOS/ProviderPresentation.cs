@@ -6,21 +6,17 @@ internal static class ProviderPresentation
         (() => {
             if (location.origin !== 'https://koddo.to' || !/^\/(?:es\/)?watch-(movie|tv)\/[a-z0-9]{8}\/?$/.test(location.pathname)) return;
             const style = document.createElement('style');
-            document.addEventListener('playing', ({ target }) => {
-                if (target instanceof HTMLVideoElement && target.closest('.titlePlayer .playerPlayerHost'))
-                    document.documentElement.classList.add('streamhub-koddo-playing');
-            }, true);
             style.textContent = `
-                html.streamhub-koddo-playing,
-                html.streamhub-koddo-playing body {
+                html:has(.titlePlayer .playerPlayerHost),
+                body:has(.titlePlayer .playerPlayerHost) {
                     overflow: hidden !important;
                     scrollbar-width: none !important;
                     background: #000 !important;
                 }
-                html.streamhub-koddo-playing :is(.topbar, footer, [role="navigation"]):not(.playerPlayerHost *) {
+                body:has(.titlePlayer .playerPlayerHost) :is(.topbar, footer, [role="navigation"]):not(.titlePlayer *) {
                     display: none !important;
                 }
-                html.streamhub-koddo-playing .titlePlayer {
+                .titlePlayer:has(.playerPlayerHost) {
                     position: fixed !important;
                     inset: 0 !important;
                     width: 100% !important;
