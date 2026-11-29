@@ -26,9 +26,9 @@ internal sealed class PairingScanner : IPairingScanner
             throw new InvalidOperationException("La cámara no está disponible. Puedes pegar el código que muestra el PC.");
         session.AddInput(input);
         session.AddOutput(output);
-        if (!output.AvailableMetadataObjectTypes.HasFlag(AVMetadataObjectType.QR))
+        if (!output.AvailableMetadataObjectTypes.HasFlag(AVMetadataObjectType.QRCode))
             throw new InvalidOperationException("Esta cámara no puede leer el QR. Puedes pegar el código que muestra el PC.");
-        output.MetadataObjectTypes = AVMetadataObjectType.QR;
+        output.MetadataObjectTypes = AVMetadataObjectType.QRCode;
 
         using var scanner = new ScannerView(session, output) { ModalPresentationStyle = UIModalPresentationStyle.FullScreen };
         parent.PresentViewController(scanner, true, null);
