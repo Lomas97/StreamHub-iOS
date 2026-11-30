@@ -40,6 +40,7 @@ public sealed class LocalData
     public Dictionary<int, List<LocalTitle>> Favorites { get; set; } = [];
     public Dictionary<int, List<LocalCollection>> Collections { get; set; } = [];
     public Dictionary<int, List<LocalProviderChoice>> Providers { get; set; } = [];
+    public Dictionary<int, string> PreferredProviders { get; set; } = [];
     public Dictionary<int, LocalExperience> Experience { get; set; } = [];
     public Dictionary<string, LocalPlaybackPreference> PlaybackPreferences { get; set; } = [];
     public Dictionary<int, LocalStatistics> Statistics { get; set; } = [];

@@ -578,6 +578,15 @@ else
         </details>
         <details class="m-setting">
             <summary>Proveedores <MobileIcon Name="tv" /></summary>
+            <label class="m-form-field">Proveedor principal
+                <select class="m-input" value="@(PreferredProvider ?? string.Empty)" @onchange="ChangePreferredProviderAsync">
+                    <option value="">Automático</option>
+                    @foreach (var provider in EnabledProviders)
+                    {
+                        <option value="@provider.Id">@provider.Name</option>
+                    }
+                </select>
+            </label>
             @foreach (var provider in Sources.Optional)
             {
                 <label class="m-switch">@provider.Name <input type="checkbox" checked="@IsProviderEnabled(provider.Id)" @onchange="args => ToggleProviderAsync(provider.Id, args.Value is true)" /></label>
@@ -601,7 +610,7 @@ else
         </details>
         <details class="m-setting">
             <summary>Información de la aplicación <MobileIcon Name="right" /></summary>
-            <p>StreamHub 2.7 para iPhone. La biblioteca vive en este dispositivo y puede sincronizarse por Wi-Fi con tu PC.</p>
+            <p>StreamHub 2.8.2 para iPhone. La biblioteca vive en este dispositivo y puede sincronizarse por Wi-Fi con tu PC.</p>
         </details>
     </section>;
 }

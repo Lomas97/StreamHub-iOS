@@ -281,13 +281,50 @@ internal sealed class ProviderNavigation(string host, Action<int> status, Action
     }
 
     public override void DidFailProvisionalNavigation(WKWebView webView, WKNavigation navigation, NSError error)
-        => ReportFailure(error);
+        => ReportFailure(error, "antes de cargar el documento");
 
     public override void DidFailNavigation(WKWebView webView, WKNavigation navigation, NSError error)
-        => ReportFailure(error);
+        => ReportFailure(error, "durante la carga del documento");
 
-    private void ReportFailure(NSError error)
+    private void ReportFailure(NSError error, string stage)
     {
-        if (error.Code != -999) report($"{host} no cargó. WebKit: {error.Domain} ({error.Code}).");
+        if (error.Code == -999) return;
+
+        var message = $"{host} no cargó. WebKit: {error.Domain} ({error.Code}).";
+        if (host == "koddo.to")
+            message += $" Etapa: {stage}. {ConnectionDetails(error)}";
+        report(message);
+    }
+
+    private static string ConnectionDetails(NSError error)
+    {
+        using var underlyingKey = new NSString("NSUnderlyingError");
+        using var urlKey = new NSString("NSErrorFailingURLKey");
+        using var urlStringKey = new NSString("NSErrorFailingURLStringKey");
+        string? failedHost = null;
+        var causes = new List<string>();
+        NSError? current = error;
+        for (var depth = 0; current is not null && depth < 5; depth++)
+        {
+            var info = current.UserInfo;
+            if (failedHost is null)
+            {
+                var address = (info?[urlKey] as NSUrl)?.AbsoluteString ?? (info?[urlStringKey] as NSString)?.ToString();
+                if (Uri.TryCreate(address, UriKind.Absolute, out var failedUri) && failedUri.Scheme == "https"
+                    && failedUri.HostNameType == UriHostNameType.Dns)
+                    failedHost = failedUri.IdnHost;
+            }
+            if (depth > 0)
+            {
+                var domain = current.Domain;
+                var safeDomain = domain.Length is > 0 and <= 128 &&
+                    domain.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-');
+                causes.Add($"{(safeDomain ? domain : "dominio omitido")} ({current.Code})");
+            }
+            // UserInfo can contain private URLs and other metadata. Only read the keys above.
+            current = info?[underlyingKey] as NSError;
+        }
+        return $"Host que falló: {failedHost ?? "no informado"}. " +
+            $"Error subyacente: {(causes.Count > 0 ? string.Join(" > ", causes) : "no informado")}.";
     }
 }

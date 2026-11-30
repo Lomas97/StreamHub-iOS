@@ -399,6 +399,7 @@ public sealed partial class Main
         playingEpisode = detailType == "tv" ? new(season, episode) : null;
         var experience = State.Data.Experience.GetValueOrDefault(State.Profile.Id);
         var saved = State.Data.PlaybackPreferences.GetValueOrDefault($"{State.Profile.Id}:{detailType}:{detail.Id}");
+        var preferredProvider = PreferredProvider;
         preferredAudio = saved?.Language ?? State.Profile.PreferredPlaybackLanguage ?? experience?.Audio ?? "en-US";
         preferredSubtitle = saved?.SubtitleLanguage ?? experience?.Subtitles ?? (detail.OriginalLanguage == "es" ? "off" : "es");
         subtitleOffset = saved?.Offset ?? 0;
@@ -408,7 +409,8 @@ public sealed partial class Main
                 State.Data.ExtraProviders.GetValueOrDefault(State.Profile.Id),
                 State.Data.Providers.GetValueOrDefault(State.Profile.Id), ct);
             ct.ThrowIfCancellationRequested();
-            options = result.Sources.OrderByDescending(item => saved?.ProviderId is not null && item.SourceId == saved.ProviderId)
+            options = result.Sources.OrderByDescending(item => preferredProvider is not null && item.SourceId == preferredProvider)
+                .ThenByDescending(item => saved?.ProviderId is not null && item.SourceId == saved.ProviderId)
                 .ThenByDescending(item => item.LanguageCode == preferredAudio).ToArray();
             if (options.Length > 0)
             {
@@ -554,8 +556,32 @@ public sealed partial class Main
         ShowSettings();
     }
 
+    private IEnumerable<IMediaSourceProvider> EnabledProviders => Sources.Enabled(
+        State.Data.ExtraProviders.GetValueOrDefault(State.Profile.Id),
+        State.Data.Providers.GetValueOrDefault(State.Profile.Id));
+
+    private string? PreferredProvider => State.Data.PreferredProviders.GetValueOrDefault(State.Profile.Id) is { } id
+        && EnabledProviders.Any(provider => provider.Id == id) ? id : null;
+
+    private Task ChangePreferredProviderAsync(ChangeEventArgs args)
+    {
+        var id = args.Value as string;
+        if (!string.IsNullOrEmpty(id) && !EnabledProviders.Any(provider => provider.Id == id))
+            return Task.CompletedTask;
+
+        return State.ChangeAsync(data =>
+        {
+            if (string.IsNullOrEmpty(id))
+                data.PreferredProviders.Remove(data.ProfileId);
+            else
+                data.PreferredProviders[data.ProfileId] = id;
+        });
+    }
+
     private Task ToggleProviderAsync(string id, bool enabled) => State.ChangeAsync(data =>
     {
+        if (!enabled && data.PreferredProviders.GetValueOrDefault(data.ProfileId) == id)
+            data.PreferredProviders.Remove(data.ProfileId);
         if (data.Providers.GetValueOrDefault(data.ProfileId) is { } choices)
             choices.RemoveAll(provider => provider.Id == id);
         if (!data.ExtraProviders.TryGetValue(data.ProfileId, out var providers))
