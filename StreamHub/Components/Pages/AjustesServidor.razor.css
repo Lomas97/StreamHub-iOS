@@ -1,0 +1,35 @@
+.server-settings { width: min(100%, 71rem); margin: clamp(1rem, 3vw, 2.5rem) auto 3rem; color: var(--fg); }
+.server-back { color: var(--accent); display: inline-block; padding: .55rem .3rem; margin-block-end: .45rem; }
+.server-hero {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 1.25rem;
+    padding: clamp(1.1rem, 4vw, 2.7rem); border-radius: 1.35rem;
+    background: radial-gradient(ellipse at 100% 0%, #20504388, transparent 74%), #172329;
+    border: 1px solid #87b6aa36;
+}
+.server-hero h1 { margin: 0; font-size: clamp(1.85rem, 5vw, 3.35rem); letter-spacing: -.04em; line-height: 1.07; }
+.server-hero p, .server-card p { color: var(--muted, #bac8cc); margin: .65rem 0 0; max-width: 57ch; }
+.server-state { margin: 0; padding: .65rem 1rem; border-radius: .75rem; background: #0c151bcc; }
+.server-state dt { font-size: .8rem; color: var(--muted, #bac8cc); }
+.server-state dd { margin: .23rem 0 0; display: flex; gap: .55rem; align-items: center; }
+.server-dot { width: .58rem; height: .58rem; border-radius: 50%; background: #f4c981; flex: none; }
+.server-dot[data-ready="true"] { background: var(--accent, #89f0c0); }
+.server-tabs { display: flex; gap: .35rem; flex-wrap: wrap; margin-block: 1.25rem; border-bottom: 1px solid #ffffff20; }
+.server-tabs a {
+    text-decoration: none; color: var(--fg); padding: .6rem .8rem; min-height: 2.75rem;
+    border-bottom: 2px solid transparent; border-radius: .5rem .5rem 0 0;
+}
+.server-tabs a[aria-current="page"] { border-color: var(--accent); color: var(--accent); background: #89f0c00c; }
+.server-grid { display: grid; gap: .95rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); }
+.server-card { padding: clamp(1rem, 3vw, 1.75rem); border-radius: 1rem; background: var(--surface); border: 1px solid #ffffff23; min-width: 0; }
+.server-card h2 { font-size: 1.28rem; margin: 0; }
+.server-card form, .server-card > a { margin-top: 1rem; }
+.server-overview { display: flex; flex-wrap: wrap; gap: .65rem 1.2rem; justify-content: space-between; align-items: center; }
+.server-overview form { margin: .3rem 0; }
+.server-fields { display: grid; gap: .8rem; }
+.server-fields label { display: grid; gap: .35rem; }
+.server-fields .campo { width: 100%; min-width: 0; min-height: 2.65rem; background: var(--bg); }
+.server-fields .server-check { grid-template-columns: auto 1fr; align-items: center; }
+.server-fields :is(button, a) { justify-self: start; }
+.server-alert, .server-note { color: var(--muted, #bac8cc); margin: .8rem 0; }
+.server-alert { border-left: .2rem solid var(--accent); background: var(--surface); padding: .65rem .85rem; }
+.server-card .server-address { color: var(--accent); overflow-wrap: anywhere; }

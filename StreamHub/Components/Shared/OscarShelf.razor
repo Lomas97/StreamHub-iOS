@@ -1,0 +1,93 @@
+@implements IDisposable
+@inject ITmdbClient Tmdb
+@inject OscarSeasonStatus Season
+@inject ILogger<OscarShelf> Logger
+
+@if (!Historical)
+{
+    <p class="catalog-note" role="status">
+        Óscar @OscarSeasonStatus.Year · @SeasonMessage
+        <a data-nav href="@OscarSeasonStatus.CeremonyUrl">Academia</a>
+    </p>
+}
+
+@if (movies.Length > 0)
+{
+    <Carousel Title="@Title" MoreHref="@(Historical ? "/oscars/historico" : null)">
+        @foreach (var movie in (Historical ? movies.Take(12) : movies))
+        {
+            <MediaCard @key="movie.Id" Media="movie" MediaType="movie" />
+        }
+    </Carousel>
+}
+else if (unavailable)
+{
+    <p class="catalog-note" role="status">@Title · No se pudo cargar el catálogo de películas.</p>
+}
+
+@code {
+    [Parameter] public string Language { get; set; } = "es-ES";
+    [Parameter] public bool Historical { get; set; }
+
+    private MediaSummary[] movies = [];
+    private bool unavailable;
+    private OscarAnnouncement? announcement;
+    private string SeasonMessage => announcement switch
+    {
+        OscarAnnouncement.Scheduled => "Anuncio previsto para el 21 de enero de 2027.",
+        OscarAnnouncement.Pending => "La Academia aún no muestra las nominaciones.",
+        OscarAnnouncement.Published => "Nominaciones disponibles en la Academia.",
+        OscarAnnouncement.Unavailable => "No se pudo verificar el anuncio ahora mismo.",
+        _ => "Consultando el anuncio…"
+    };
+    private (string Language, bool Historical)? loaded;
+    private CancellationTokenSource? request;
+
+    private string Title => Historical ? "Nominadas al Óscar · Selección histórica" : $"Nominadas al Óscar · {OscarCatalog.LatestEdition}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = (Language, Historical);
+        if (loaded == key) return;
+        loaded = key;
+        request?.Cancel();
+        request?.Dispose();
+        request = new();
+        var ct = request.Token;
+        movies = [];
+        unavailable = false;
+        var statusRequest = Historical ? null : Season.GetAsync(ct);
+        try
+        {
+            var result = await OscarCatalog.ResolveAsync(Tmdb, Historical ? OscarCatalog.HistoricalHighlights : OscarCatalog.Latest, Language, ct);
+            ct.ThrowIfCancellationRequested();
+            movies = Historical ? OscarCatalog.ByVote(result) : result;
+            unavailable = result.Length == 0;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is TmdbException or HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            if (ct.IsCancellationRequested) return;
+            Logger.LogWarning(ex, "Error al cargar el carrusel de los Oscar.");
+            unavailable = true;
+        }
+        finally
+        {
+            if (statusRequest is not null)
+            {
+                try
+                {
+                    var status = await statusRequest;
+                    if (!ct.IsCancellationRequested) announcement = status;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        request?.Cancel();
+        request?.Dispose();
+    }
+}

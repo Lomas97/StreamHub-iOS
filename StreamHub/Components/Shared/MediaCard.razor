@@ -1,0 +1,65 @@
+<div class="media-card @(Wide ? "wide" : "")">
+<a class="media-card-link" data-nav href="@LinkHref" aria-label="@Media.DisplayTitle"
+   data-preview-type="@PreviewType" data-preview-id="@(PreviewType is null ? null : Media.Id)"
+   data-preview-language="@(PreviewType is null ? null : Active.Language)">
+    @if (!string.IsNullOrEmpty(img))
+    {
+        <img src="@img" alt="" draggable="false" loading="lazy" decoding="async" />
+    }
+    else
+    {
+        <div class="placeholder">@Media.DisplayTitle</div>
+    }
+    <div class="meta">
+        <span class="titulo">@Media.DisplayTitle</span>
+        @if (Viewed)
+        {
+            <span class="card-viewed"><span aria-hidden="true">✓</span> Vista</span>
+        }
+        <span class="card-facts">
+            @((MediaType ?? Media.MediaType) == "tv" ? "Serie" : "Película")
+            @if (Media.DisplayDate?.Length >= 4) { <text> ★ @Media.DisplayDate[..4]</text> }
+            @if (Media.VoteAverage > 0) { <text> · ★ @Media.VoteAverage.ToString("0.0")</text> }
+        </span>
+        @if (!string.IsNullOrEmpty(Subtitle))
+        {
+            <span class="sub">@Subtitle</span>
+        }
+    </div>
+    @if (Percent > 0)
+    {
+        <div class="progreso"><div style="width:@(((int)Percent).ToString())%"></div></div>
+    }
+</a>
+<WatchlistQuickAction ItemId="Media.Id" Type="@((MediaType ?? Media.MediaType) == "tv" ? "tv" : "movie")" Title="@Media.DisplayTitle"
+                      SeasonNumber="@SeasonNumber" EpisodeNumber="@EpisodeNumber" Viewed="@Viewed" />
+</div>
+
+@code {
+    [Inject] private ITmdbClient Tmdb { get; set; } = default!;
+    [Inject] private IActiveProfileService Active { get; set; } = default!;
+
+    [Parameter, EditorRequired] public MediaSummary Media { get; set; } = default!;
+    [Parameter] public string? MediaType { get; set; }
+    [Parameter] public string? ImagePath { get; set; }
+    [Parameter] public string? Subtitle { get; set; }
+    [Parameter] public double Percent { get; set; }
+    [Parameter] public bool Wide { get; set; }
+    [Parameter] public bool Viewed { get; set; }
+    [Parameter] public int? SeasonNumber { get; set; }
+    [Parameter] public int? EpisodeNumber { get; set; }
+
+    private string? img;
+    private string? PreviewType => (MediaType ?? Media.MediaType) is ("movie" or "tv") and var kind ? kind : null;
+
+    private string LinkHref => (MediaType ?? Media.MediaType) != "tv" ? $"/pelicula/{Media.Id}" :
+        SeasonNumber is >= 0 && EpisodeNumber is > 0
+            ? FormattableString.Invariant($"/serie/{Media.Id}?season={SeasonNumber}&episode={EpisodeNumber}")
+            : $"/serie/{Media.Id}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var path = ImagePath ?? (Wide ? Media.BackdropPath ?? Media.PosterPath : Media.PosterPath ?? Media.BackdropPath);
+        img = await Tmdb.GetImageUrlAsync(path, Wide ? "w780" : "w342");
+    }
+}

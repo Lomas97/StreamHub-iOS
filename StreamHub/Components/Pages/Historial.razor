@@ -1,0 +1,163 @@
+@page "/historial"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject IProgressService Progress
+@inject IMediaLookupService Lookup
+
+<PageTitle>Historial · StreamHub</PageTitle>
+<h1>Historial</h1>
+
+@if (!Ready) { <CatalogSkeleton /> }
+else if (Error is not null) { <ErrorState Message="@Error" OnRetry="ReloadAsync" /> }
+else
+{
+    <div class="barra-filtros">
+        <label>Buscar en el historial
+            <input type="search" class="campo" data-nav @bind="search" @bind:event="oninput" />
+        </label>
+        <label>Mostrar
+            <select class="campo" data-nav @bind="view">
+                <option value="titles">Último progreso por título o episodio</option>
+                <option value="sessions">Sesiones de reproducción</option>
+            </select>
+        </label>
+        <label>Tipo
+            <select class="campo" data-nav @bind="filter">
+                <option value="">Todo</option>
+                <option value="movie">Películas</option>
+                <option value="tv">Series</option>
+            </select>
+        </label>
+    </div>
+    @if (view == "sessions")
+    {
+        @if (!VisibleSessions.Any()) { <p>No hay sesiones para estos filtros.</p> }
+        else
+        {
+            <ul class="history-list">
+                @foreach (var session in VisibleSessions.Take(limit))
+                {
+                    var entry = AsHistoryEntry(session);
+                    <li class="history-entry" @key="session.Id">
+                        <div>
+                            <a href="@EntryHref(entry)" data-nav>@EntryTitle(entry)</a>
+                            @if (entry.MediaType == "tv") { <span>@($" · T{entry.Season} · E{entry.Episode}")</span> }
+                            <small> · @session.LastActivity.ToLocalTime().ToString("dd/MM/yyyy HH:mm")
+                                · @(TimeSpan.FromSeconds(session.EffectiveSeconds).ToString(@"hh\:mm\:ss"))</small>
+                        </div>
+                        @if (confirmingSession == session.Id)
+                        {
+                            <button class="btn-tv peligro" type="button" data-nav @onclick="() => RemoveSessionAsync(session)">Confirmar eliminación</button>
+                            <button class="btn-tv sutil" type="button" data-nav @onclick="() => confirmingSession = null">Cancelar</button>
+                        }
+                        else
+                        {
+                            <button class="btn-tv sutil" type="button" data-nav @onclick="() => confirmingSession = session.Id">Eliminar sesión</button>
+                        }
+                    </li>
+                }
+            </ul>
+            @if (VisibleSessions.Skip(limit).Any())
+            {
+                <button class="btn-tv" type="button" data-nav @onclick="() => limit += 30">Ver más</button>
+            }
+        }
+    }
+    else if (!Visible.Any()) { <p>No hay elementos que coincidan con estos filtros.</p> }
+    else
+    {
+        <ul class="history-list">
+            @foreach (var entry in Visible.Take(limit))
+            {
+                <li class="history-entry">
+                    <div>
+                        <a href="@EntryHref(entry)" data-nav>@EntryTitle(entry)</a>
+                        @if (entry.MediaType == "tv") { <span>@($" · T{entry.Season} · E{entry.Episode}")</span> }
+                        <small> · @entry.UpdatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm") · @(entry.Watched ? "Visto" : $"{entry.Percent:0.#} %")</small>
+                    </div>
+                    @if (entry == confirming)
+                    {
+                        <div class="acciones">
+                            <button class="btn-tv peligro" type="button" data-nav @onclick="() => RemoveAsync(entry, false)">Confirmar reinicio</button>
+                            <button class="btn-tv sutil" type="button" data-nav @onclick="() => confirming = null">Cancelar</button>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="acciones">
+                            @if (!entry.HiddenFromContinue)
+                            {
+                                <button class="btn-tv sutil" type="button" data-nav @onclick="() => RemoveAsync(entry, true)">Quitar de Continuar viendo</button>
+                            }
+                            <button class="btn-tv sutil" type="button" data-nav @onclick="() => confirming = entry">Eliminar y reiniciar</button>
+                        </div>
+                    }
+                </li>
+            }
+        </ul>
+        @if (Visible.Skip(limit).Any())
+        {
+            <button class="btn-tv" type="button" data-nav @onclick="() => limit += 30">Ver más</button>
+        }
+    }
+}
+
+@code {
+    private List<PlaybackHistoryEntry> entries = [];
+    private List<PlaybackSession> sessions = [];
+    private string? confirmingSession;
+    private string view = "titles";
+    private readonly Dictionary<(string Type, int Id), string> titles = [];
+    private string search = "";
+    private string filter = "";
+    private int limit = 30;
+    private PlaybackHistoryEntry? confirming;
+
+    private static PlaybackHistoryEntry AsHistoryEntry(PlaybackSession session) =>
+        new(session.TmdbId, session.MediaType, session.SeasonNumber, session.EpisodeNumber, session.Completed,
+            0, session.LastActivity, false);
+    private IEnumerable<PlaybackSession> VisibleSessions => sessions.Where(session => Matches(AsHistoryEntry(session)));
+    private IEnumerable<PlaybackHistoryEntry> Visible => entries.Where(Matches);
+
+    private bool Matches(PlaybackHistoryEntry entry) =>
+        (filter.Length == 0 || entry.MediaType == filter) &&
+        (string.IsNullOrWhiteSpace(search) || EntryTitle(entry).Contains(search.Trim(), StringComparison.CurrentCultureIgnoreCase));
+
+    private string EntryTitle(PlaybackHistoryEntry entry) => titles.GetValueOrDefault((entry.MediaType, entry.TmdbId)) ??
+        $"{(entry.MediaType == "tv" ? "Serie" : "Película")} {entry.TmdbId}";
+
+    private static string EntryHref(PlaybackHistoryEntry entry) => entry.MediaType == "tv" ?
+        FormattableString.Invariant($"/serie/{entry.TmdbId}?season={entry.Season}&episode={entry.Episode}") : $"/pelicula/{entry.TmdbId}";
+
+    protected override bool RefreshOnLibrarySync => true;
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        entries = await Progress.GetHistoryAsync(Profile!.Id, ct);
+        sessions = await Progress.GetSessionsAsync(Profile.Id, ct);
+        var missing = entries.Concat(sessions.Select(AsHistoryEntry)).Where(entry => !titles.ContainsKey((entry.MediaType, entry.TmdbId)))
+            .DistinctBy(entry => (entry.MediaType, entry.TmdbId))
+            .Select(entry => new LibraryEntry(entry.TmdbId, entry.MediaType, entry.UpdatedAt));
+        foreach (var batch in missing.ToArray().Chunk(8))
+        {
+            var found = await Lookup.GetSummariesAsync(batch, Active.Language, batch.Length, ct);
+            foreach (var item in found)
+                if (item.MediaType is not null) titles[(item.MediaType, item.Id)] = item.DisplayTitle;
+        }
+    }
+
+    private async Task RemoveSessionAsync(PlaybackSession session)
+    {
+        if (confirmingSession != session.Id) return;
+        await Progress.RemoveSessionAsync(Profile!.Id, session.Id, Cts.Token);
+        sessions.Remove(session);
+        confirmingSession = null;
+    }
+
+    private async Task RemoveAsync(PlaybackHistoryEntry entry, bool keepHistory)
+    {
+        await Progress.RemoveHistoryAsync(Profile!.Id, entry, keepHistory, Cts.Token);
+        confirming = null;
+        entries = await Progress.GetHistoryAsync(Profile.Id, Cts.Token);
+    }
+}

@@ -1,0 +1,14 @@
+.buscador {
+    width: 100%;
+    font-size: clamp(1.2rem, 1.6vw, 1.8rem);
+    padding: .7rem 1rem;
+    border-radius: var(--radius);
+    border: .15rem solid transparent;
+    background: var(--surface);
+    color: var(--fg);
+}
+
+.buscador:focus, .buscador:focus-visible {
+    outline: .25rem solid var(--accent);
+    transform: scale(1.02);
+}

@@ -1,0 +1,63 @@
+.setup {
+    width: min(52rem, calc(100% - 2rem));
+    margin-inline: auto;
+    padding-block: clamp(2rem, 7vh, 5rem);
+}
+
+.setup-heading img { margin-bottom: 1rem; }
+.setup-heading h1 { font-size: clamp(2rem, 6vw, 3.6rem); line-height: 1.08; }
+.setup-heading p, .setup-card p { color: #bcc9db; }
+.setup-note { font-size: .95rem; }
+
+.setup-steps {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: .55rem;
+    list-style: none;
+    padding: 0;
+    margin: 2rem 0 1rem;
+}
+
+.setup-steps li {
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+    padding: .75rem .55rem;
+    border-bottom: 2px solid #33425a;
+    color: #c4cfe0;
+    font-size: clamp(.76rem, 2.5vw, 1rem);
+}
+
+.setup-steps li[aria-current] { border-color: #77c9f6; color: #fff; }
+.setup-number {
+    display: grid;
+    width: 1.6rem;
+    aspect-ratio: 1;
+    place-items: center;
+    border-radius: 50%;
+    background: #28394f;
+}
+
+.setup-steps li[aria-current] .setup-number { color: #071d2c; background: #77c9f6; }
+.setup-card {
+    padding: clamp(1.1rem, 4vw, 2rem);
+    border: 1px solid #304057;
+    border-radius: 1.3rem;
+    background: linear-gradient(145deg, #192638, #111926 80%);
+    color: #f4f6fc;
+}
+
+.setup-card h2 { font-size: clamp(1.4rem, 4vw, 2rem); }
+.setup-card h3 { font-size: 1.1rem; }
+.setup-card form { display: grid; align-content: start; gap: .65rem; min-width: 0; }
+.setup-card input, .setup-card button { max-width: 100%; }
+.setup-card form .btn-tv { justify-self: start; margin-top: .4rem; }
+.setup-services { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; }
+.setup-services form { border: 1px solid #304057; border-radius: .85rem; padding: 1rem; }
+.setup-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.5rem; }
+.setup-exit { display: inline-block; margin: 1rem 1.25rem 0 0; }
+.setup-card .setup-error { color: #ffc1bf; }
+
+@media (max-width: 480px) {
+    .setup-steps li { flex-direction: column; text-align: center; padding-inline: .15rem; }
+}

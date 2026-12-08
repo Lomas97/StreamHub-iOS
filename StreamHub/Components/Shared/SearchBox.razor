@@ -1,0 +1,26 @@
+<input type="search" class="buscador" data-nav placeholder="Buscar películas, series o personas…"
+       aria-label="Buscar" autocomplete="off" autocorrect="off" spellcheck="false" value="@Value" @oninput="OnInput" />
+
+@code {
+    [Parameter] public string Value { get; set; } = string.Empty;
+    [Parameter] public EventCallback<string> OnSearch { get; set; }
+    [Parameter] public int DebounceMs { get; set; } = 400;
+
+    private CancellationTokenSource? _cts;
+
+    private async Task OnInput(ChangeEventArgs e)
+    {
+        var text = e.Value?.ToString() ?? string.Empty;
+        _cts?.Cancel();
+        _cts = new CancellationTokenSource();
+        var token = _cts.Token;
+        try
+        {
+            await Task.Delay(DebounceMs, token);
+            await OnSearch.InvokeAsync(text);
+        }
+        catch (TaskCanceledException)
+        {
+        }
+    }
+}

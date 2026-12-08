@@ -1,0 +1,10 @@
+<h2>Servicios de subtítulos</h2>
+<label><input type="checkbox" data-nav checked="@SubDl" @onchange="args => SubDlChanged.InvokeAsync(args.Value is true)" /> SubDL</label>
+<label><input type="checkbox" data-nav checked="@OpenSubtitles" @onchange="args => OpenSubtitlesChanged.InvokeAsync(args.Value is true)" /> OpenSubtitles</label>
+
+@code {
+    [Parameter] public bool SubDl { get; set; }
+    [Parameter] public EventCallback<bool> SubDlChanged { get; set; }
+    [Parameter] public bool OpenSubtitles { get; set; }
+    [Parameter] public EventCallback<bool> OpenSubtitlesChanged { get; set; }
+}

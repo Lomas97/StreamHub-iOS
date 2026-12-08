@@ -1,0 +1,112 @@
+﻿@implements IDisposable
+@inject ITmdbClient Tmdb
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+@inject IActiveProfileService Active
+@inject PersonalListService Lists
+
+<div class="acciones title-extra-actions">
+    @if (Media.Collection is { Id: > 0 } collection)
+    {
+        <a class="btn-tv" data-nav href="@($"/coleccion/{collection.Id}")">@collection.DisplayTitle</a>
+    }
+    @if (personalLists.Count > 0)
+    {
+        <label>Añadir a una lista
+            <select class="campo" data-nav value="" @onchange="AddToListAsync">
+                <option value="">Elige una lista</option>
+                @foreach (var list in personalLists) { <option value="@list.Id">@list.Name</option> }
+            </select>
+        </label>
+    }
+    <button class="btn-tv sutil" type="button" data-nav @onclick="ShareAsync">Copiar enlace interno</button>
+    @if (shareStatus is not null) { <span role="status">@shareStatus</span> }
+</div>
+@if (credits.Length > 0)
+{
+    <h2>Reparto y dirección</h2>
+    <ul class="cast-grid">
+        @foreach (var person in credits)
+        {
+            <li><a data-nav href="@($"/persona/{person.Id}")">
+                @if (photos.TryGetValue(person.Id, out var image) && image.Length > 0)
+                {
+                    <img src="@image" alt="" loading="lazy" decoding="async" width="64" height="84" />
+                }
+                <span>@person.Name<small>@(person.Job == "Director" ? "Dirección" : person.Character)</small></span>
+            </a></li>
+        }
+    </ul>
+}
+@if (related.Count > 0)
+{
+    <Carousel Title="También te puede interesar">
+        @foreach (var item in related) { <MediaCard Media="item" MediaType="@Kind" /> }
+    </Carousel>
+}
+
+@code {
+    [Parameter, EditorRequired] public MediaDetail Media { get; set; } = default!;
+    [Parameter, EditorRequired] public string Kind { get; set; } = "";
+    [Parameter, EditorRequired] public string Language { get; set; } = "";
+
+    private readonly CancellationTokenSource lifetime = new();
+    private CastMember[] credits = [];
+    private Dictionary<int, string> photos = [];
+    private List<MediaSummary> related = [];
+    private string? shareStatus;
+    private List<PersonalListView> personalLists = [];
+    private (string Kind, int Id, string Language)? loaded;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var item = (Kind, Media.Id, Language);
+        if (loaded == item) return;
+        loaded = item;
+        related = [];
+        credits = (Media.Credits?.Crew.Where(person => person.Job == "Director") ?? [])
+            .Concat(Media.Credits?.Cast.Take(12) ?? []).DistinctBy(person => person.Id).ToArray();
+        try
+        {
+            if (Active.Current is { } profile)
+                personalLists = await Lists.GetAsync(profile.Id, lifetime.Token);
+            var images = await Task.WhenAll(credits.Select(async person =>
+                (person.Id, Image: await Tmdb.GetImageUrlAsync(person.ProfilePath, "w185", lifetime.Token))));
+            if (item != loaded) return;
+            photos = images.ToDictionary(person => person.Id, person => person.Image);
+            var titles = await Tmdb.GetListAsync($"{item.Kind}/{item.Id}/recommendations",
+                $"language={Uri.EscapeDataString(item.Language)}", lifetime.Token);
+            if (item == loaded) related = titles.Results.Where(title => title.Id != item.Id).Take(12).ToList();
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (TmdbException) { }
+    }
+
+    private async Task AddToListAsync(ChangeEventArgs args)
+    {
+        if (Active.Current is not { } profile || !int.TryParse(args.Value?.ToString(), out var id)) return;
+        try
+        {
+            await Lists.AddAsync(profile.Id, id, Media.Id, Kind, lifetime.Token);
+            shareStatus = "Título añadido a la lista.";
+        }
+        catch (InvalidOperationException ex) { shareStatus = ex.Message; }
+    }
+
+    private async Task ShareAsync()
+    {
+        try
+        {
+            var link = Nav.ToAbsoluteUri(Kind == "tv" ? $"/serie/{Media.Id}" : $"/pelicula/{Media.Id}");
+            await JS.InvokeVoidAsync("streamhub.copyLink", link.AbsoluteUri);
+            shareStatus = "Enlace copiado.";
+        }
+        catch (JSException) { shareStatus = "No se pudo copiar el enlace."; }
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

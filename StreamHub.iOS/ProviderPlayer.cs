@@ -5,6 +5,7 @@ using CoreMedia;
 using System.Globalization;
 using System.Text.Json;
 using StreamHub.Mobile;
+using StreamHub.Services;
 using UIKit;
 using WebKit;
 
@@ -12,19 +13,32 @@ namespace StreamHub.iOS;
 
 internal sealed class ProviderPlayer : IProviderPlayer
 {
+    public string NativeActionTitle => "Abrir reproductor con AirPlay";
+    public bool AdvertisesEmbeddedCast => false;
+    public bool CanOpenNative(PlaybackSource source) => AirPlaySource.CanPlay(source);
+
     public void SelectionFeedback()
     {
         if (HapticFeedback.Default.IsSupported) HapticFeedback.Default.Perform(HapticFeedbackType.Click);
     }
-    public Task OpenNativeAsync(Uri url, double seconds) => MainThread.InvokeOnMainThreadAsync(() =>
+    public Task OpenNativeAsync(Uri url, double seconds) => PresentNativeAsync(url, seconds, null);
+
+    public Task OpenNativeWithProgressAsync(PlaybackSource source, string title, double seconds, ProviderPlayback playback) =>
+        PresentNativeAsync(source.Url ?? throw new InvalidOperationException("La fuente no tiene una URL directa."), seconds, playback);
+
+    private static Task PresentNativeAsync(Uri url, double seconds, ProviderPlayback? playback) => MainThread.InvokeOnMainThreadAsync(() =>
     {
         VerifyUrl(url);
         var parent = CurrentWindow();
+        var audio = AVAudioSession.SharedInstance();
+        if (!audio.SetCategory(AVAudioSessionCategory.Playback, AVAudioSessionMode.MoviePlayback,
+                AVAudioSessionRouteSharingPolicy.LongFormVideo, default, out _) ||
+            !audio.SetActive(true, out _))
+            throw new InvalidOperationException("No se pudo preparar la salida de audio de iOS.");
         using var address = new NSUrl(url.AbsoluteUri);
         var av = new AVPlayer(address) { AllowsExternalPlayback = true };
-        var controller = new NativeMediaController(av);
-        if (seconds > 0 && double.IsFinite(seconds)) av.Seek(CMTime.FromSeconds(seconds, 600));
-        parent.PresentViewController(controller, true, av.Play);
+        var controller = new NativeMediaController(av, seconds, playback) { ModalPresentationStyle = UIModalPresentationStyle.FullScreen };
+        parent.PresentViewController(controller, true, controller.Start);
     });
 
     public Task OpenAsync(Uri url, string title, ProviderPlayback? playback = null)
@@ -52,14 +66,104 @@ internal sealed class ProviderPlayer : IProviderPlayer
     }
 }
 
-internal sealed class NativeMediaController : AVPlayerViewController
+internal sealed class NativeMediaController(AVPlayer player, double resumeSeconds, ProviderPlayback? playback) : UIViewController
 {
-    internal NativeMediaController(AVPlayer player) => Player = player;
+    private AVPlayerViewController? controls;
+    private UILabel? status;
+    private NSTimer? monitor;
+    private double lastPosition = -1;
+    private bool finished;
+    private bool waitingToStart;
+
+    public override void ViewDidLoad()
+    {
+        base.ViewDidLoad();
+        var root = View!;
+        root.BackgroundColor = UIColor.Black;
+        var close = UIButton.FromType(UIButtonType.System);
+        close.SetTitle("Volver", UIControlState.Normal);
+        close.TouchUpInside += (_, _) => DismissViewController(true, null);
+        var picker = new AVRoutePickerView(CoreGraphics.CGRect.Empty)
+        {
+            PrioritizesVideoDevices = true,
+            AccessibilityLabel = "AirPlay",
+            TintColor = UIColor.White
+        };
+        status = new UILabel { TextColor = UIColor.White, TextAlignment = UITextAlignment.Center, Lines = 2 };
+        var toolbar = new UIStackView(new UIView[] { close, status, picker }) { Spacing = 12 };
+        controls = new AVPlayerViewController { Player = player, ShowsPlaybackControls = true };
+        AddChildViewController(controls);
+        var layout = new UIStackView(new UIView[] { toolbar, controls.View! })
+        {
+            Axis = UILayoutConstraintAxis.Vertical, TranslatesAutoresizingMaskIntoConstraints = false
+        };
+        root.AddSubview(layout);
+        controls.DidMoveToParentViewController(this);
+        var guide = root.SafeAreaLayoutGuide;
+        NSLayoutConstraint.ActivateConstraints(new[]
+        {
+            layout.TopAnchor.ConstraintEqualTo(guide.TopAnchor),
+            layout.BottomAnchor.ConstraintEqualTo(guide.BottomAnchor),
+            layout.LeadingAnchor.ConstraintEqualTo(guide.LeadingAnchor, 10),
+            layout.TrailingAnchor.ConstraintEqualTo(guide.TrailingAnchor, -10),
+            toolbar.HeightAnchor.ConstraintEqualTo(48),
+            picker.WidthAnchor.ConstraintEqualTo(48)
+        });
+        RefreshState();
+        monitor = NSTimer.CreateRepeatingScheduledTimer(TimeSpan.FromSeconds(2), _ => RefreshState());
+    }
+
+    internal void Start()
+    {
+        waitingToStart = true;
+        RefreshState();
+    }
+
+    private void RefreshState()
+    {
+        if (finished) return;
+        var item = player.CurrentItem;
+        if (waitingToStart && item?.Status == AVPlayerItemStatus.ReadyToPlay)
+        {
+            waitingToStart = false;
+            if (resumeSeconds > 0 && double.IsFinite(resumeSeconds) && resumeSeconds < item.Duration.Seconds)
+            {
+                player.Seek(CMTime.FromSeconds(resumeSeconds, 600), _ => MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    if (!finished) player.Play();
+                }));
+            }
+            else player.Play();
+        }
+        if (status is not null)
+            status.Text = item?.Status == AVPlayerItemStatus.Failed ? "No se pudo reproducir esta fuente."
+                : player.ExternalPlaybackActive ? "AirPlay activo" : waitingToStart ? "Cargando vídeo…" : "";
+        var seconds = player.CurrentTime.Seconds;
+        var duration = item?.Duration.Seconds ?? 0;
+        if (playback is null || !double.IsFinite(seconds) || !double.IsFinite(duration) ||
+            seconds <= 0 || duration <= 0 || seconds == lastPosition) return;
+        lastPosition = seconds;
+        _ = SaveProgressAsync(Math.Min(seconds, duration), duration, seconds >= duration);
+    }
+
+    private async Task SaveProgressAsync(double seconds, double duration, bool ended)
+    {
+        try { await playback!.Progress(seconds, duration, ended); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
+    }
 
     public override void ViewDidDisappear(bool animated)
     {
         base.ViewDidDisappear(animated);
-        if (IsBeingDismissed || PresentingViewController is null) Player?.Pause();
+        if (finished || (!IsBeingDismissed && PresentingViewController is not null)) return;
+        RefreshState();
+        finished = true;
+        monitor?.Invalidate();
+        monitor?.Dispose();
+        monitor = null;
+        player.Pause();
+        if (controls is not null) controls.Player = null;
+        player.Dispose();
     }
 }
 
@@ -89,8 +193,8 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         heading.SetContentCompressionResistancePriority((float)UILayoutPriority.DefaultLow, UILayoutConstraintAxis.Horizontal);
         var controls = new UIStackView(new UIView[] { close, heading }) { Distribution = UIStackViewDistribution.Fill, Spacing = 12 };
         var check = UIButton.FromType(UIButtonType.System);
-        check.SetTitle("Copiar AirPlay", UIControlState.Normal);
-        check.TouchUpInside += (_, _) => CheckVideo();
+        check.SetTitle("Copiar diagnóstico", UIControlState.Normal);
+        check.TouchUpInside += (_, _) => CopyDiagnostics();
         controls.AddArrangedSubview(check);
         if (url.IdnHost == "koddo.to")
         {
@@ -215,7 +319,7 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         });
     }
 
-    private void CheckVideo()
+    private void CopyDiagnostics()
     {
         browser?.EvaluateJavaScript("""
             (() => {
@@ -239,7 +343,7 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             UIPasteboard.General.String = $"StreamHub iOS {NSBundle.MainBundle.ObjectForInfoDictionary("CFBundleShortVersionString")}\n" +
                 $"Proveedor: {title}\nHost: {url.IdnHost}\nHTTP: {documentStatus?.ToString() ?? "sin respuesta"}\n" +
                 $"Navegación: {navigationIssue ?? "sin error de documento"}\nSalida de audio iOS: {routes}\nVídeo: {media}";
-            Report("Diagnóstico copiado. Indica si en la tele hay imagen, sonido o ambos.");
+            Report("Diagnóstico copiado.");
         });
     }
 }

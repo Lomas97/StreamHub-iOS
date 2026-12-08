@@ -1,0 +1,300 @@
+@page "/proveedores"
+@rendermode AppRenderModes.Server
+@inject IActiveProfileService Active
+@inject AlfaProviderCatalog Catalog
+@inject StreamingProviderDiagnostics Diagnostics
+@inject MediaSources Sources
+@inject ProviderPreferences Preferences
+@inject RemoteConfiguration Remote
+@inject ProviderMeasurements Measurements
+@implements IDisposable
+
+<PageTitle>Proveedores</PageTitle>
+<h1>Proveedores</h1>
+@if (!loaded)
+{
+    <p>Cargando proveedores…</p>
+}
+else if (!authorized)
+{
+    <p>Selecciona un perfil para abrir los diagnósticos de reproducción.</p>
+}
+else
+{
+<details open>
+    <summary data-nav>Directorio de Rentry · @Catalog.DirectoryEntries.Count entradas</summary>
+    <a class="btn-tv sutil" data-nav href="/ajustes/reproduccion">Activar y ordenar proveedores de reproducción</a>
+    <div class="catalogo-proveedores" style="max-height: 32rem; overflow: auto;" tabindex="0"
+         role="region" aria-label="Directorio de proveedores de Rentry">
+        <table>
+            <thead><tr><th>Proveedor</th><th>Capacidades anunciadas</th><th>Sondeo HTTP</th><th>Estado y límites</th></tr></thead>
+            <tbody>
+                @foreach (var entry in Catalog.DirectoryEntries)
+                {
+                    <tr>
+                        <th scope="row">
+                            @entry.Name
+                            <div><small>@entry.Url.Host</small></div>
+                            @if (entry.Alternatives.Length > 0)
+                            {
+                                <div><small>Alternativas: @string.Join(", ", entry.Alternatives.Select(url => url.Host).Distinct())</small></div>
+                            }
+                        </th>
+                        <td>@string.Join(", ", entry.Announced.Select(DirectoryCapability))</td>
+                        <td>
+                            @(entry.StatusCode is { } code ? $"HTTP {code}" : entry.ConnectionError ?? "Sin comprobar")
+                            @if (entry.LatencyMs is { } latency) { <small> · @latency ms</small> }
+                            @if (entry.CheckedDate is { } day) { <div><small>@day.ToString("dd/MM/yyyy")</small></div> }
+                        </td>
+                        <td>
+                            <strong>@StatusLabel(entry.Status)</strong>
+                            <div>@entry.TechnicalLimits</div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</details>
+<details>
+    <summary data-nav>Proveedores instalados y estadísticas de reproducción</summary>
+    <div class="catalogo-proveedores">
+        <table>
+            <thead><tr><th>Proveedor</th><th>Perfil</th><th>Películas</th><th>Series</th><th>Última consulta</th><th>Resultados</th><th>Errores</th><th>Latencia media</th></tr></thead>
+            <tbody>
+                @foreach (var provider in Sources.For("movie").Concat(Sources.For("tv")).DistinctBy(item => item.Id))
+                {
+                    var measurements = Measurements.Get(provider.Id);
+                    <tr>
+                        <th scope="row">@provider.Name</th>
+                        <td>@(disabledProviders.Contains(provider.Id) ? "Desactivado" : "Activo")</td>
+                        <td>@(provider.Supports("movie") ? "Sí" : "No")</td>
+                        <td>@(provider.Supports("tv") ? "Sí" : "No")</td>
+                        <td>@(measurements?.LastAttempt.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "Sin consultas")</td>
+                        <td>@(measurements is null ? "—" : $"{measurements.Successes}/{measurements.Attempts}")</td>
+                        <td>@(measurements?.Failures.ToString() ?? "—")</td>
+                        <td>@(measurements is null ? "—" : $"{measurements.AverageMilliseconds:N0} ms")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</details>
+<div class="barra-filtros">
+    <button class="btn-tv sutil" type="button" data-nav disabled="@(checking is not null)" @onclick="CheckInstalledAsync">
+        Comprobar conexiones de proveedores instalados
+    </button>
+    <label>Estado de integración
+        <select class="campo" data-nav @bind="streamingStatus">
+            <option value="">Todos</option>
+            @foreach (var state in statuses)
+            {
+                <option value="@state">@StatusLabel(state)</option>
+            }
+        </select>
+    </label>
+</div>
+<div class="catalogo-proveedores">
+    <table>
+        <thead><tr><th scope="col">Proveedor</th><th scope="col">Estado</th><th scope="col">Películas</th><th scope="col">Series</th><th scope="col">Audio múltiple</th><th scope="col">Subtítulos externos</th><th scope="col">Calidad</th><th scope="col">Disponibilidad y motivo</th></tr></thead>
+        <tbody>
+            @foreach (var entry in Catalog.StreamingEntries.Where(item => streamingStatus.Length == 0 || item.Status == streamingStatus))
+            {
+                var latest = Diagnostics.Latest(entry.Id);
+                var checkedAt = latest?.CheckedAt ?? entry.CheckedAt;
+                <tr @key="entry.Id">
+                    <th scope="row">
+                        @entry.Name
+                        @if (entry.Alternatives.Length > 0)
+                        {
+                            <div><small>@string.Join(", ", entry.Alternatives)</small></div>
+                        }
+                    </th>
+                    <td>@(entry.Disabled ? "Desactivado" : StatusLabel(entry.Status))</td>
+                    <td>@Capability(entry.Movies)</td><td>@Capability(entry.Series)</td>
+                    <td>@Capability(entry.MultipleAudio)</td><td>@Capability(entry.ExternalSubtitles)</td>
+                    <td>@(entry.VerifiedQuality ?? $"{entry.AnnouncedQuality} anunciada")</td>
+                    <td>
+                        <strong>@(latest?.Result ?? entry.Availability)</strong>
+                        @if (checkedAt is { } date)
+                        {
+                            <small> · @date.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</small>
+                        }
+                        <p>@entry.Reason</p>
+                        <details>
+                            <summary>Dominios y capacidades</summary>
+                            <p>@string.Join(", ", new[] { entry.Domain }.Concat(entry.Mirrors).Concat(entry.RelatedDomains).OfType<string>())</p>
+                            <p>Anunciadas: @string.Join(", ", entry.AnnouncedCapabilities)</p>
+                            @if (entry.VerifiedCapabilities is { Length: > 0 } verified)
+                            {
+                                <p>Documentadas: @string.Join(", ", verified)</p>
+                            }
+                        </details>
+                        @if (entry.Domain is not null && !entry.Disabled)
+                        {
+                            <button class="btn-tv sutil" type="button" data-nav disabled="@(checking is not null)"
+                                    @onclick="() => CheckAsync(entry)">@(checking == entry.Id ? "Comprobando…" : "Comprobar conexión")</button>
+                        }
+                        @if (entry.Id == "vivarium")
+                        {
+                            <p>Disponible desde Más información en Big Picture.</p>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+<details class="catalogo-alfa">
+<summary data-nav>Catálogo de Alfa para Kodi</summary>
+<p>La columna Alfa indica si el canal está habilitado en el catálogo de Kodi. La columna StreamHub indica el estado del adaptador en esta app.</p>
+<div class="barra-filtros">
+<label>Contenido
+    <select class="campo" data-nav @bind="category">
+        <option value="">Todos</option>
+        <option value="movie">Películas</option>
+        <option value="tvshow">Series</option>
+        <option value="vos">Versión original subtitulada</option>
+    </select>
+</label>
+<label>Idioma
+    <select class="campo" data-nav @bind="language">
+        <option value="">Todos</option>
+        <option value="cast">Castellano</option>
+        <option value="lat">Latino</option>
+        <option value="vose">VOSE</option>
+    </select>
+</label>
+<label>Actividad en Alfa
+    <select class="campo" data-nav @bind="activity">
+        <option value="">Todas</option>
+        <option value="True">Activo</option>
+        <option value="False">Inactivo</option>
+    </select>
+</label>
+<label>Integración
+    <select class="campo" data-nav @bind="integration">
+        <option value="">Todas</option>
+        <option value="integrado">Integrado</option>
+        <option value="pendiente">Pendiente</option>
+    </select>
+</label>
+</div>
+<div class="catalogo-proveedores">
+<table>
+    <thead><tr><th scope="col">Proveedor</th><th scope="col">Alfa</th><th scope="col">StreamHub</th><th scope="col">Idiomas</th></tr></thead>
+    <tbody>
+    @foreach (var provider in Catalog.Entries.Where(Matches).OrderBy(entry => entry.Name))
+    {
+        <tr>
+            <th scope="row">@provider.Name</th>
+            <td>@(provider.Active ? "Habilitado" : "Deshabilitado")</td>
+            <td>@(provider.IntegrationStatus == "integrado" ? "Integrado" : "Pendiente")</td>
+            <td>@string.Join(", ", provider.Languages)</td>
+        </tr>
+    }
+    </tbody>
+</table>
+</div>
+</details>
+
+}
+@code {
+    private bool loaded;
+    private bool authorized;
+    private HashSet<string> disabledProviders = [];
+    protected override async Task OnInitializedAsync()
+    {
+        var profile = await Active.EnsureLoadedAsync();
+        authorized = profile is not null;
+        if (profile is not null)
+        {
+            var installed = Sources.For("movie").Concat(Sources.For("tv")).DistinctBy(item => item.Id).ToArray();
+            var enabled = ProviderPreferences.Order(installed, await Preferences.GetAsync(profile.Id), Remote).Select(item => item.Id).ToHashSet();
+            disabledProviders = installed.Where(item => !enabled.Contains(item.Id)).Select(item => item.Id).ToHashSet();
+        }
+        loaded = true;
+    }
+
+    private static readonly string[] statuses = ["Implemented", "Partial", "Pending", "Blocked", "Unavailable", "Unsupported"];
+    private readonly CancellationTokenSource lifetime = new();
+    private string streamingStatus = "";
+    private string? checking;
+    private string category = "";
+    private string language = "";
+    private string activity = "";
+    private string integration = "";
+
+    private async Task CheckAsync(StreamingProviderEntry entry)
+    {
+        if (checking is not null)
+            return;
+        checking = entry.Id;
+        try
+        {
+            await Diagnostics.CheckAsync(entry, lifetime.Token);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            checking = null;
+        }
+    }
+
+    private async Task CheckInstalledAsync()
+    {
+        if (checking is not null) return;
+        checking = "installed";
+        try
+        {
+            var active = Sources.For("movie").Concat(Sources.For("tv")).Select(item => item.Id).ToHashSet();
+            var known = Catalog.StreamingEntries.Where(item => active.Contains(item.Id) && !disabledProviders.Contains(item.Id) &&
+                item.Domain is not null && !item.Disabled);
+            foreach (var batch in known.Chunk(5))
+                await Task.WhenAll(batch.Select(item => Diagnostics.CheckAsync(item, lifetime.Token)));
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { checking = null; }
+    }
+
+    private static string Capability(bool? value) => value is true ? "Documentado" : value is false ? "No" : "Sin verificar";
+
+    private static string DirectoryCapability(string value) => value switch
+    {
+        "movies" => "Películas",
+        "series" => "Series",
+        "anime" => "Anime",
+        "subtitles" => "Subtítulos",
+        "metadata" => "Metadatos",
+        "chapters" => "Capítulos",
+        "comments" => "Comentarios",
+        _ => value
+    };
+
+    private static string StatusLabel(string state) => state switch
+    {
+        "Implemented" => "Implementado",
+        "Partial" => "Parcial",
+        "Pending" => "Pendiente",
+        "Researched" => "Investigado",
+        "Blocked" => "Bloqueado",
+        "Unavailable" => "Sin acceso",
+        "Unsupported" => "Incompatible",
+        _ => state
+    };
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+
+    private bool Matches(ProviderEntry entry) =>
+        (category.Length == 0 || entry.Categories.Contains(category)) &&
+        (language.Length == 0 || entry.Languages.Contains(language) ||
+            language == "vose" && entry.Categories.Contains("vos")) &&
+        (activity.Length == 0 || entry.Active.ToString() == activity) &&
+        (integration.Length == 0 || entry.IntegrationStatus == integration);
+}

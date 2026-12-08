@@ -1,0 +1,56 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<div @ref="tail" aria-hidden="true" style="min-height: 1px"></div>
+
+@code {
+    [Parameter, EditorRequired] public EventCallback Reached { get; set; }
+    [Parameter] public bool WaitForScroll { get; set; }
+
+    private ElementReference tail;
+    private IJSObjectReference? module, observer;
+    private DotNetObjectReference<CatalogTail>? receiver;
+    private bool disposed, notified;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            var script = await JS.InvokeAsync<IJSObjectReference>("import", "./js/catalog-scroll.js");
+            if (disposed) { await script.DisposeAsync(); return; }
+            module = script;
+            receiver = DotNetObjectReference.Create(this);
+            observer = await script.InvokeAsync<IJSObjectReference>("watchCatalogEnd", tail, receiver, WaitForScroll);
+            if (disposed) await StopAsync(observer);
+        }
+        catch (JSDisconnectedException) { }
+    }
+
+    [JSInvokable]
+    public Task OnCatalogEndAsync()
+    {
+        if (disposed || notified) return Task.CompletedTask;
+        notified = true;
+        return Reached.InvokeAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        receiver?.Dispose();
+        if (observer is not null) await StopAsync(observer);
+        try { if (module is not null) await module.DisposeAsync(); }
+        catch (JSDisconnectedException) { }
+    }
+
+    private static async ValueTask StopAsync(IJSObjectReference watch)
+    {
+        try
+        {
+            await watch.InvokeVoidAsync("stop");
+            await watch.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+    }
+}

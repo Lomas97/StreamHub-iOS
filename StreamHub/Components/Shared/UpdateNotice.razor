@@ -1,0 +1,96 @@
+@namespace StreamHub.Components.Shared
+@implements IDisposable
+@inject RemoteConfiguration Remote
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+
+@if (ready && Remote.AvailableUpdate is { } update && !Deferred(update))
+{
+    <aside class="@PanelClass" aria-label="Nueva actualización disponible">
+        <h2>NUEVA ACTUALIZACIÓN DISPONIBLE</h2>
+        <p>Versión instalada @Remote.InstalledVersion · Nueva versión @update.Version@if (Remote.Platform != "web") { <text> · @((update.Bytes / 1048576d).ToString("N1")) MiB</text> }</p>
+        <p>@(update.Notes.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault())</p>
+        <details>
+            <summary data-nav>Ver todas las novedades</summary>
+            <p style="white-space: pre-line">@update.Notes</p>
+            @if (!string.IsNullOrWhiteSpace(update.Instructions))
+            {
+                <p>@update.Instructions</p>
+            }
+        </details>
+        <div class="@ActionsClass">
+            @if (Remote.Platform == "web")
+            {
+                <a class="@ButtonClass" data-nav data-enhance-nav="false" href="@Nav.Uri">Recargar StreamHub</a>
+            }
+            else if (OpenDownload is null)
+            {
+                <a class="@ButtonClass" data-nav data-streamhub-update target="_blank" rel="noopener noreferrer"
+                   href="@update.Download?.AbsoluteUri">Actualizar ahora</a>
+            }
+            else
+            {
+                <button type="button" class="@ButtonClass" data-nav
+                        @onclick="() => OpenDriveAsync(update.Download)">Actualizar ahora</button>
+            }
+            <button type="button" class="@ButtonClass" data-nav
+                    @onclick="() => DeferAsync(update)">Recordármelo más tarde</button>
+        </div>
+        @if (downloadError) { <p role="status">No se pudo abrir Google Drive.</p> }
+    </aside>
+}
+
+@code {
+    [Parameter] public string? PanelClass { get; set; }
+    [Parameter] public string? ButtonClass { get; set; }
+    [Parameter] public string? ActionsClass { get; set; }
+    [Parameter] public Func<Uri, Task<bool>>? OpenDownload { get; set; }
+    private bool ready;
+    private bool disposed;
+    private bool downloadError;
+    private string? reminder;
+    private string StorageKey => $"streamhub.update-reminder.{Remote.Edition}.{Remote.Platform}.{Remote.Channel}";
+
+    protected override void OnInitialized() => Remote.ManifestChanged += ManifestChanged;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || !Remote.Configured) return;
+        try { reminder = await JS.InvokeAsync<string?>("localStorage.getItem", StorageKey); }
+        catch (JSException) { }
+        if (disposed) return;
+        ready = true;
+        StateHasChanged();
+    }
+
+    private void ManifestChanged()
+    {
+        if (!disposed) _ = InvokeAsync(StateHasChanged);
+    }
+
+    private bool Deferred(UpdateRelease update) =>
+        UpdateReminder.IsDeferred(reminder, update, DateTimeOffset.UtcNow);
+
+    private async Task DeferAsync(UpdateRelease update)
+    {
+        reminder = UpdateReminder.Defer(update, DateTimeOffset.UtcNow);
+        try { await JS.InvokeVoidAsync("localStorage.setItem", StorageKey, reminder); }
+        catch (JSException) { }
+    }
+
+    private async Task OpenDriveAsync(Uri? download)
+    {
+        downloadError = true;
+        if (OpenDownload is { } open && download is not null && UpdateDownloadLink.IsAllowed(download))
+        {
+            try { downloadError = !await open(download); }
+            catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException) { }
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        Remote.ManifestChanged -= ManifestChanged;
+    }
+}

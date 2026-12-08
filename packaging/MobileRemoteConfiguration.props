@@ -1,0 +1,11 @@
+<Project>
+  <ItemGroup Condition="'$(StreamHubManifestUrl)' != '' and '$(StreamHubPublicKeyBase64)' != ''">
+    <AssemblyMetadata Include="StreamHubManifestUrl" Value="$(StreamHubManifestUrl)" />
+    <AssemblyMetadata Include="StreamHubPublicKeyBase64" Value="$(StreamHubPublicKeyBase64)" />
+  </ItemGroup>
+  <Target Name="ValidateStreamHubManifestSettings" BeforeTargets="PrepareForBuild">
+    <Error Condition="('$(StreamHubManifestUrl)' == '' and '$(StreamHubPublicKeyBase64)' != '') or
+                      ('$(StreamHubManifestUrl)' != '' and '$(StreamHubPublicKeyBase64)' == '')"
+           Text="Supply both StreamHubManifestUrl and StreamHubPublicKeyBase64 to configure StreamHub updates." />
+  </Target>
+</Project>

@@ -1,0 +1,43 @@
+.barra {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .75rem;
+    align-items: center;
+    margin: 1rem 0;
+}
+
+.chip {
+    background: var(--surface);
+    color: var(--fg);
+    border: .15rem solid transparent;
+    border-radius: 999px;
+    padding: .4rem 1.1rem;
+    font-size: clamp(1rem, 1.2vw, 1.4rem);
+    cursor: pointer;
+}
+
+.chip { display: inline-flex; align-items: center; gap: .5rem; }
+.chip .logo { width: 1.6rem; height: 1.6rem; border-radius: .3rem; }
+
+.chip.activo {
+    background: var(--accent);
+    color: var(--bg);
+    font-weight: 700;
+}
+
+.chip:focus, .chip:focus-visible {
+    outline: .25rem solid var(--fg);
+    transform: scale(1.08);
+}
+
+.solo-mias {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    margin-left: auto;
+}
+
+.solo-mias input {
+    width: 1.5rem;
+    height: 1.5rem;
+}

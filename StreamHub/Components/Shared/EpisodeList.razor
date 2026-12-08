@@ -1,0 +1,309 @@
+@inject IProgressService Progress
+@inject ITmdbClient Tmdb
+@inject MediaSources Sources
+
+<section class="series-watch" aria-label="Reproducción y episodios">
+    <div class="series-watch__player">
+        @if (detail?.Episodes.FirstOrDefault(item => item.EpisodeNumber == selectedEpisode) is { } playing)
+        {
+            <InlinePlayback Query="@PlaybackQuery" Episode="@(new SourceEpisode(season, selectedEpisode))"
+                            ProfileId="ProfileId" ProfilePlaybackLanguage="@ProfilePlaybackLanguage" ShowInformation="ShowInformation" OnMoreInformation="OnMoreInformation"
+                            OnNextEpisode="@(HasNextEpisode ? EventCallback.Factory.Create(this, NextEpisodeAsync) : default)"
+                            OnEpisodeCompleted="CompleteEpisodeAsync">
+                <HeaderContent>
+                    <div class="episode-now">
+                        <h1>@Title</h1>
+                        <span>@($"T{season} · E{selectedEpisode} · {playing.Name}")</span>
+                    </div>
+                </HeaderContent>
+            </InlinePlayback>
+            @if (ShowInformation && !string.IsNullOrWhiteSpace(playing.Overview))
+            {
+                <p class="episode-synopsis">@playing.Overview</p>
+            }
+        }
+        else
+        {
+            <h1>@Title</h1>
+            <div class="series-watch__empty" role="status">
+                @(detail is null && error is null ? "Cargando temporada…" : requestedEpisodeMissing ?
+                    "El episodio solicitado no está disponible." : AllWatched ? "Temporada al día" : "No hay un episodio seleccionado.")
+            </div>
+            @if (OnMoreInformation.HasDelegate)
+            {
+                <button type="button" class="btn-tv sutil" data-nav aria-expanded="@ShowInformation" @onclick="OnMoreInformation">Más información</button>
+            }
+        }
+    </div>
+
+    <aside class="episode-browser" aria-label="Lista de episodios">
+        <header class="episode-browser__header">
+            <h2>Episodios</h2>
+            <label>
+                <span class="visually-hidden">Temporada</span>
+                <select class="campo" data-nav @onchange="OnSeasonChanged">
+                    @foreach (var item in Seasons)
+                    {
+                        <option value="@item.SeasonNumber" selected="@(item.SeasonNumber == season)">
+                            @(item.SeasonNumber == 0 ? "Especiales" : $"Temporada {item.SeasonNumber}")
+                        </option>
+                    }
+                </select>
+            </label>
+        </header>
+
+        @if (error is not null)
+        {
+            <ErrorState Message="@error" OnRetry="() => LoadSeason(season == RequestedSeason ? RequestedEpisode : null)" />
+        }
+        else if (detail is not null && detail.Episodes.Count > 0)
+        {
+            <ol class="episode-browser__list">
+                @foreach (var episode in detail.Episodes)
+                {
+                    var watched = Watched.Contains((episode.SeasonNumber, episode.EpisodeNumber));
+                    var canPlay = CanPlay(episode);
+                    var isCurrent = episode.EpisodeNumber == selectedEpisode;
+                    var name = string.IsNullOrWhiteSpace(episode.Name) ? $"Episodio {episode.EpisodeNumber}" : episode.Name;
+                    <li @key="episode.EpisodeNumber" class="episode-card @(isCurrent ? "is-current" : "")">
+                        <button type="button" class="episode-card__select" data-nav disabled="@(!canPlay)"
+                                aria-current="@(isCurrent ? "true" : null)" @onclick="() => selectedEpisode = episode.EpisodeNumber">
+                            <span class="episode-card__image">
+                                @if (stills.TryGetValue(episode.EpisodeNumber, out var url) && !string.IsNullOrWhiteSpace(url))
+                                {
+                                    <img src="@url" alt="" loading="lazy" />
+                                }
+                                <span>@episode.EpisodeNumber</span>
+                            </span>
+                            <span class="episode-card__description">
+                                <strong>@name</strong>
+                                @if (!canPlay && DateOnly.TryParse(episode.AirDate, out var date))
+                                {
+                                    <small>Disponible el @date.ToString("dd/MM/yyyy")</small>
+                                }
+                                else
+                                {
+                                    <small>
+                                        @if (episode.Runtime is > 0) { <text>@episode.Runtime min · </text> }
+                                        @if (DateOnly.TryParse(episode.AirDate, out var aired)) { <text>@aired.ToString("dd/MM/yyyy")</text> }
+                                        @if (episode.VoteAverage > 0) { <text> · ★ @episode.VoteAverage.ToString("0.0")</text> }
+                                    </small>
+                                }
+                            </span>
+                        </button>
+                        @if (canPlay)
+                        {
+                            <button type="button" class="episode-card__watched" data-nav aria-pressed="@watched"
+                                    aria-label="@(watched ? $"Desmarcar {name} como visto" : $"Marcar {name} como visto")"
+                                    title="@(watched ? "Desmarcar como visto" : "Marcar como visto")" @onclick="() => Toggle(episode)">
+                                <span aria-hidden="true">@(watched ? "✓" : "○")</span>
+                            </button>
+                        }
+                    </li>
+                }
+            </ol>
+            <button type="button" class="btn-tv sutil episode-browser__progress" data-nav @onclick="ToggleSeason">
+                @(AllWatched ? "Desmarcar temporada" : "Marcar temporada como vista")
+            </button>
+        }
+        else if (detail is not null)
+        {
+            <p class="episode-browser__message">Esta temporada no tiene episodios.</p>
+        }
+    </aside>
+</section>
+
+@code {
+    [Parameter] public string? Title { get; set; }
+    [Parameter, EditorRequired] public int TvId { get; set; }
+    [Parameter, EditorRequired] public int ProfileId { get; set; }
+    [Parameter] public string Language { get; set; } = "es-ES";
+    [Parameter] public string? ProfilePlaybackLanguage { get; set; }
+    [Parameter] public List<SeasonSummary> Seasons { get; set; } = [];
+    [Parameter] public int? RequestedSeason { get; set; }
+    [Parameter] public int? RequestedEpisode { get; set; }
+    [Parameter, EditorRequired] public SourceQuery PlaybackQuery { get; set; } = default!;
+    [Parameter] public EventCallback OnProgressChanged { get; set; }
+    [Parameter] public bool ShowInformation { get; set; }
+    [Parameter] public EventCallback OnMoreInformation { get; set; }
+
+    private int season;
+    private int selectedEpisode;
+    private int loadVersion;
+    private (int? Season, int? Episode)? appliedLink;
+    private bool requestedEpisodeMissing;
+
+    private static bool CanPlay(EpisodeSummary episode) =>
+        !DateOnly.TryParse(episode.AirDate, out var date) || date <= DateOnly.FromDateTime(DateTime.Today);
+    private SeasonDetail? detail;
+    private string? error;
+    private HashSet<(int, int)> Watched = [];
+    private int watchedRevision;
+    private Dictionary<int, string> stills = [];
+
+    private bool AllWatched => detail is not null && detail.Episodes.All(e => Watched.Contains((e.SeasonNumber, e.EpisodeNumber)));
+
+    protected override async Task OnInitializedAsync()
+    {
+        Watched = await Progress.GetWatchedEpisodesAsync(ProfileId, TvId);
+    }
+
+    internal async Task RefreshWatchedAsync(CancellationToken ct)
+    {
+        var revision = watchedRevision;
+        var profile = ProfileId;
+        var series = TvId;
+        var watched = await Progress.GetWatchedEpisodesAsync(profile, series, ct);
+        if (revision == watchedRevision && profile == ProfileId && series == TvId && !Watched.SetEquals(watched))
+        {
+            Watched = watched;
+            StateHasChanged();
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var link = (RequestedSeason, RequestedEpisode);
+        if (appliedLink == link)
+            return;
+        appliedLink = link;
+        if (RequestedSeason is { } target && !Seasons.Any(item => item.SeasonNumber == target))
+        {
+            loadVersion++;
+            selectedEpisode = 0;
+            detail = null;
+            error = "La temporada solicitada no está disponible.";
+            return;
+        }
+        season = RequestedSeason ?? Seasons.FirstOrDefault(s => s.SeasonNumber > 0 && HasUnwatched(s))?.SeasonNumber ??
+            Seasons.FirstOrDefault(s => s.SeasonNumber > 0)?.SeasonNumber ??
+            Seasons.FirstOrDefault()?.SeasonNumber ?? 1;
+        await LoadSeason(RequestedEpisode);
+    }
+
+    private bool HasUnwatched(SeasonSummary item) =>
+        item.EpisodeCount > Watched.Count(episode => episode.Item1 == item.SeasonNumber);
+
+    private int? NextInSeason => detail?.Episodes.Where(item => item.EpisodeNumber > selectedEpisode && CanPlay(item) &&
+            !Watched.Contains((item.SeasonNumber, item.EpisodeNumber)))
+        .OrderBy(item => item.EpisodeNumber).FirstOrDefault()?.EpisodeNumber;
+
+    private int? NextSeason => Seasons.Where(item => item.SeasonNumber > season && HasUnwatched(item))
+        .OrderBy(item => item.SeasonNumber).FirstOrDefault()?.SeasonNumber;
+
+    private bool HasNextEpisode => NextInSeason.HasValue || NextSeason.HasValue;
+
+    private async Task NextEpisodeAsync()
+    {
+        if (!HasNextEpisode || selectedEpisode <= 0) return;
+        var key = (Season: season, Episode: selectedEpisode);
+        if (!Watched.Contains(key))
+        {
+            await Progress.SavePlaybackAsync(ProfileId, TvId, "tv", key.Season, key.Episode, 100);
+            watchedRevision++;
+            Watched.Add(key);
+            await OnProgressChanged.InvokeAsync();
+        }
+        if (key == (season, selectedEpisode))
+            await AdvanceEpisodeAsync();
+    }
+
+    private async Task CompleteEpisodeAsync()
+    {
+        if (selectedEpisode > 0 && Watched.Add((season, selectedEpisode)))
+        {
+            watchedRevision++;
+            await OnProgressChanged.InvokeAsync();
+        }
+    }
+
+    private async Task AdvanceEpisodeAsync()
+    {
+        if (NextInSeason is { } next)
+        {
+            selectedEpisode = next;
+            return;
+        }
+        if (NextSeason is not { } nextSeason) return;
+        season = nextSeason;
+        await LoadSeason();
+    }
+
+    private async Task OnSeasonChanged(ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out var target) || !Seasons.Any(item => item.SeasonNumber == target))
+            return;
+        season = target;
+        await LoadSeason();
+    }
+
+    private Task LoadSeason() => LoadSeason(null);
+
+    private async Task LoadSeason(int? requestedEpisode)
+    {
+        var version = ++loadVersion;
+        var requestedSeason = season;
+        error = null;
+        detail = null;
+        selectedEpisode = 0;
+        requestedEpisodeMissing = false;
+        try
+        {
+            var result = await Sources.GetSeasonAsync(TvId, requestedSeason, Language);
+            if (version != loadVersion)
+                return;
+            detail = result;
+            stills = [];
+            selectedEpisode = SelectEpisode(detail?.Episodes ?? [], requestedEpisode, Watched);
+            requestedEpisodeMissing = requestedEpisode.HasValue && selectedEpisode == 0;
+            if (detail is not null)
+                foreach (var ep in detail.Episodes)
+                {
+                    var image = await Tmdb.GetImageUrlAsync(ep.StillPath, "w300");
+                    if (version != loadVersion)
+                        return;
+                    stills[ep.EpisodeNumber] = image;
+                }
+        }
+        catch (TmdbException ex)
+        {
+            if (version == loadVersion)
+                error = ex.Message;
+        }
+    }
+
+    internal static int SelectEpisode(IEnumerable<EpisodeSummary> episodes, int? requestedEpisode,
+        IReadOnlySet<(int Season, int Episode)>? watched = null)
+    {
+        if (requestedEpisode.HasValue)
+            return episodes.FirstOrDefault(item => CanPlay(item) && item.EpisodeNumber == requestedEpisode)?.EpisodeNumber ?? 0;
+        return episodes.FirstOrDefault(item => CanPlay(item) &&
+            (watched is null || !watched.Contains((item.SeasonNumber, item.EpisodeNumber))))?.EpisodeNumber ?? 0;
+    }
+
+    private async Task Toggle(EpisodeSummary ep)
+    {
+        var key = (ep.SeasonNumber, ep.EpisodeNumber);
+        var now = !Watched.Contains(key);
+        await Progress.SetEpisodeWatchedAsync(ProfileId, TvId, ep.SeasonNumber, ep.EpisodeNumber, now);
+        watchedRevision++;
+        if (now) Watched.Add(key); else Watched.Remove(key);
+        await OnProgressChanged.InvokeAsync();
+    }
+
+    private async Task ToggleSeason()
+    {
+        if (detail is null) return;
+        var now = !AllWatched;
+        var selectedSeason = season;
+        var episodes = detail.Episodes.Select(e => e.EpisodeNumber).ToArray();
+        await Progress.SetSeasonWatchedAsync(ProfileId, TvId, selectedSeason, episodes, now);
+        watchedRevision++;
+        foreach (var episode in episodes)
+        {
+            var key = (selectedSeason, episode);
+            if (now) Watched.Add(key); else Watched.Remove(key);
+        }
+        await OnProgressChanged.InvokeAsync();
+    }
+}

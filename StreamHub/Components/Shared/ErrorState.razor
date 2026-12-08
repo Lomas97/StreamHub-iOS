@@ -1,0 +1,12 @@
+<div class="estado-error" role="alert">
+    <p>⚠ @(Message ?? "Ha ocurrido un error.")</p>
+    @if (OnRetry.HasDelegate)
+    {
+        <button type="button" class="btn-tv" data-nav @onclick="OnRetry">Reintentar</button>
+    }
+</div>
+
+@code {
+    [Parameter] public string? Message { get; set; }
+    [Parameter] public EventCallback OnRetry { get; set; }
+}

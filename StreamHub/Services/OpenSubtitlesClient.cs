@@ -15,18 +15,33 @@ public sealed record OpenSubtitle(int FileId, string Release, string Language, b
 
 internal sealed class OpenSubtitleFileException(string message) : IOException(message);
 
-public sealed class OpenSubtitlesClient(IHttpClientFactory clients, IConfiguration configuration, IMemoryCache cache)
+public sealed class OpenSubtitlesClient(IHttpClientFactory clients, IConfiguration configuration, IMemoryCache cache,
+    RemoteConfiguration? remote = null)
 {
     internal const string ApiHost = "api.opensubtitles.com";
     internal const string FileHost = "www.opensubtitles.com";
     private const int MaxSize = 2 * 1024 * 1024;
     private readonly SemaphoreSlim login = new(1);
-    public bool Enabled => !string.IsNullOrWhiteSpace(configuration["OpenSubtitles:ApiKey"]);
+    public bool Configured => !string.IsNullOrWhiteSpace(configuration["OpenSubtitles:ApiKey"]);
+    public bool Enabled => IsAvailable(remote?.For("opensubtitles"));
+
+    private bool IsAvailable(RemoteServicePolicy? policy) =>
+        Configured &&
+        (policy is null || remote!.IsAvailable(policy, enabledByDefault: true, userEnabled: null));
+
+    private static CancellationTokenSource? Limit(RemoteServicePolicy? policy, CancellationToken ct)
+    {
+        if (policy is null) return null;
+        var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(policy.TimeoutSeconds));
+        return timeout;
+    }
 
     public async Task<IReadOnlyList<OpenSubtitle>> SearchAsync(SourceQuery query, SourceEpisode? episode,
         string language, CancellationToken ct)
     {
-        if (!Enabled || query.MediaType is not ("movie" or "tv") || (query.MediaType == "tv") != (episode is not null))
+        var policy = remote?.For("opensubtitles");
+        if (!IsAvailable(policy) || query.MediaType is not ("movie" or "tv") || (query.MediaType == "tv") != (episode is not null))
             return [];
         var parameters = new Dictionary<string, string?>
         {
@@ -47,8 +62,9 @@ public sealed class OpenSubtitlesClient(IHttpClientFactory clients, IConfigurati
             parameters["season_number"] = episode.Season.ToString(CultureInfo.InvariantCulture);
             parameters["episode_number"] = episode.Number.ToString(CultureInfo.InvariantCulture);
         }
-        var absolute = QueryHelpers.AddQueryString($"https://{ApiHost}/api/v1/subtitles", parameters);
-        var result = await CallAsync(HttpMethod.Get, new Uri(absolute), null, null, ct);
+        var absolute = QueryHelpers.AddQueryString(policy?.Endpoint ?? RemoteServiceEndpoints.OpenSubtitlesSearch, parameters);
+        using var timeout = Limit(policy, ct);
+        var result = await CallAsync(HttpMethod.Get, new Uri(absolute), null, null, timeout?.Token ?? ct);
         if (!result.TryGetProperty("data", out var rows) || rows.ValueKind != JsonValueKind.Array)
             throw new InvalidDataException("OpenSubtitles devolvió una lista inesperada.");
 
@@ -78,22 +94,26 @@ public sealed class OpenSubtitlesClient(IHttpClientFactory clients, IConfigurati
 
     public async Task<IReadOnlyList<SubtitleCue>> DownloadAsync(OpenSubtitle subtitle, CancellationToken ct)
     {
+        var policy = remote?.For("opensubtitles");
+        if (!IsAvailable(policy)) return [];
         var key = (nameof(OpenSubtitlesClient), subtitle.FileId);
         if (cache.TryGetValue<IReadOnlyList<SubtitleCue>>(key, out var saved) && saved is not null)
             return saved;
-        var token = await TokenAsync(ct);
+        using var timeout = Limit(policy, ct);
+        var requestToken = timeout?.Token ?? ct;
+        var token = await TokenAsync(requestToken);
         var reply = await CallAsync(HttpMethod.Post, new Uri($"https://{ApiHost}/api/v1/download"),
-            new { file_id = subtitle.FileId }, token, ct);
+            new { file_id = subtitle.FileId }, token, requestToken);
         if (!Uri.TryCreate(Text(reply, "link"), UriKind.Absolute, out var url) || !IsDownload(url))
             throw new OpenSubtitleFileException("OpenSubtitles no devolvió un enlace de descarga autorizado para esa versión.");
 
         using var client = clients.CreateClient(FileHost);
-        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, requestToken);
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
             throw new OpenSubtitleFileException($"OpenSubtitles devolvió HTTP {(int)response.StatusCode} para ese archivo.");
         CheckStatus(response.StatusCode, "descargar el archivo");
-        await response.Content.LoadIntoBufferAsync(MaxSize, ct);
-        var file = await response.Content.ReadAsByteArrayAsync(ct);
+        await response.Content.LoadIntoBufferAsync(MaxSize, requestToken);
+        var file = await response.Content.ReadAsByteArrayAsync(requestToken);
         IReadOnlyList<SubtitleCue> cues;
         try { cues = SubDlClient.ParseDownload(file); }
         catch (InvalidDataException) { cues = []; }

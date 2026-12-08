@@ -1,0 +1,157 @@
+@page "/estrenos"
+@page "/calendario"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject ITmdbClient Tmdb
+@inject ILibraryService Library
+
+<PageTitle>Estrenos · StreamHub</PageTitle>
+<h1>Calendario de estrenos</h1>
+
+<div class="barra-filtros">
+    <label>Categoría
+        <select class="campo" data-nav value="@genero" @onchange="ChangeGenre">
+            <option value="0">Todas</option>
+            @foreach (var g in ProviderCatalog.MovieGenres) { <option value="@g.Id">@g.Name</option> }
+        </select>
+    </label>
+    <label>Vista
+        <select class="campo" data-nav @bind="view">
+            <option value="list">Listado</option>
+            <option value="week">Semana</option>
+            <option value="month">Mes</option>
+        </select>
+    </label>
+</div>
+
+@if (!Ready) { <p>Cargando…</p> }
+else if (Error is not null) { <ErrorState Message="@Error" OnRetry="ReloadAsync" /> }
+else
+{
+    @if (view == "list")
+    {
+        @if (Filter(enCines).Any())
+        {
+            <Carousel Title="En cines ahora">
+                @foreach (var movie in Filter(enCines)) { <MediaCard Media="movie" MediaType="movie" Subtitle="@Fecha(movie.ReleaseDate)" /> }
+            </Carousel>
+        }
+        @if (Filter(proximos).Any())
+        {
+            <Carousel Title="Próximos estrenos">
+                @foreach (var movie in Filter(proximos)) { <MediaCard Media="movie" MediaType="movie" Subtitle="@Fecha(movie.ReleaseDate)" /> }
+            </Carousel>
+        }
+        @if (!Agenda.Any()) { <p>No hay estrenos para estos filtros.</p> }
+        @foreach (var week in Agenda.GroupBy(item => item.Date).OrderBy(group => group.Key))
+        {
+            <section class="agenda-group">
+                <h2>@week.Key.ToString("dddd d MMMM", Spanish)</h2>
+                <ul class="agenda">
+                    @foreach (var item in week)
+                    {
+                        <li><a data-nav href="@item.Href">@item.Title</a> <small>· @item.Kind</small></li>
+                    }
+                </ul>
+            </section>
+        }
+    }
+    else
+    {
+        <div class="calendar-heading">
+            <button class="btn-tv sutil" type="button" data-nav @onclick="() => Shift(-1)">Anterior</button>
+            <h2>@PeriodLabel</h2>
+            <button class="btn-tv sutil" type="button" data-nav @onclick="() => Shift(1)">Siguiente</button>
+            <button class="btn-tv sutil" type="button" data-nav @onclick="() => anchor = DateOnly.FromDateTime(DateTime.Today)">Hoy</button>
+        </div>
+        <div class="calendar-grid">
+            @foreach (var day in PeriodDays)
+            {
+                <section class="calendar-day" aria-label="@day.ToString("dddd d MMMM", Spanish)">
+                    <strong>@day.ToString("ddd d", Spanish)</strong>
+                    @foreach (var item in Agenda.Where(entry => entry.Date == day))
+                    {
+                        <a data-nav href="@item.Href" title="@item.Kind">@item.Title</a>
+                    }
+                </section>
+            }
+        </div>
+    }
+    <p class="catalog-note">Las fechas indican estreno o emisión. La disponibilidad de reproducción depende de cada proveedor.</p>
+}
+
+@code {
+    private record Entry(MediaSummary Show, EpisodeSummary Ep, DateOnly Date);
+
+    private record AgendaEntry(DateOnly Date, string Title, string Href, string Kind);
+
+    private static readonly System.Globalization.CultureInfo Spanish = System.Globalization.CultureInfo.GetCultureInfo("es-ES");
+    private string view = "list";
+    private DateOnly anchor = DateOnly.FromDateTime(DateTime.Today);
+    private DateOnly WeekStart => anchor.AddDays(-(((int)anchor.DayOfWeek + 6) % 7));
+    private DateOnly MonthStart => new(anchor.Year, anchor.Month, 1);
+    private string PeriodLabel => view == "week"
+        ? $"{WeekStart:dd/MM} ? {WeekStart.AddDays(6):dd/MM/yyyy}"
+        : anchor.ToString("MMMM yyyy", Spanish);
+    private IEnumerable<DateOnly> PeriodDays => view == "week"
+        ? Enumerable.Range(0, 7).Select(WeekStart.AddDays)
+        : Enumerable.Range(0, DateTime.DaysInMonth(anchor.Year, anchor.Month)).Select(MonthStart.AddDays);
+    private IEnumerable<AgendaEntry> Agenda => Filter(proximos)
+        .Select(movie => new AgendaEntry(DateOnly.Parse(movie.ReleaseDate!), movie.DisplayTitle, $"/pelicula/{movie.Id}", "Estreno en cines"))
+        .Concat(episodes.Select(entry => new AgendaEntry(entry.Date,
+            $"{entry.Show.DisplayTitle } · T{entry.Ep.SeasonNumber} E{entry.Ep.EpisodeNumber}",
+            $"/serie/{entry.Show.Id}?season={entry.Ep.SeasonNumber}&episode={entry.Ep.EpisodeNumber}", "Emisión prevista")));
+
+    private void Shift(int amount) => anchor = view == "week" ? anchor.AddDays(amount * 7) : anchor.AddMonths(amount);
+
+    private int genero;
+    private List<Entry> episodes = [];
+    private List<MediaSummary> enCines = [];
+    private List<MediaSummary> proximos = [];
+
+    private IEnumerable<MediaSummary> Filter(List<MediaSummary> l) =>
+        genero == 0 ? l : l.Where(m => m.GenreIds?.Contains(genero) == true);
+
+    private static string? Fecha(string? d) => DateOnly.TryParse(d, out var x) ? x.ToString("dd/MM/yyyy") : d;
+
+    private void ChangeGenre(ChangeEventArgs e) => genero = int.TryParse(e.Value?.ToString(), out var g) ? g : 0;
+
+    protected override bool RefreshOnLibrarySync => true;
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        var lang = Active.Language;
+        var q = $"language={lang}&region={Active.Region}";
+        var now = await Task.WhenAll(Enumerable.Range(1, 3).Select(p => Tmdb.GetListAsync("movie/now_playing", $"{q}&page={p}", ct)));
+        var up = await Task.WhenAll(Enumerable.Range(1, 3).Select(p => Tmdb.GetListAsync("movie/upcoming", $"{q}&page={p}", ct)));
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        enCines = now.SelectMany(p => p.Results).DistinctBy(m => m.Id).ToList();
+        proximos = up.SelectMany(p => p.Results).DistinctBy(m => m.Id)
+            .Where(m => DateOnly.TryParse(m.ReleaseDate, out var d) && d > today)
+            .OrderBy(m => m.ReleaseDate).ToList();
+
+        var ids = await Library.GetFollowedSeriesIdsAsync(Profile!.Id, ct);
+        var list = new List<Entry>();
+        foreach (var batch in ids.Chunk(5))
+        {
+            var followed = await Task.WhenAll(batch.Select(async id =>
+            {
+                try
+                {
+                    var show = await Tmdb.GetDetailAsync("tv", id, lang, ct);
+                    if (show?.NextEpisodeToAir is not { } next) return Array.Empty<Entry>();
+                    SeasonDetail? nextSeason = null;
+                    try { nextSeason = await Tmdb.GetSeasonAsync(id, next.SeasonNumber, lang, ct); }
+                    catch (TmdbException) { }
+                    return new[] { next }.Concat(nextSeason?.Episodes ?? [])
+                        .DistinctBy(episode => (episode.SeasonNumber, episode.EpisodeNumber))
+                        .Where(episode => DateOnly.TryParse(episode.AirDate, out var date) && date >= today)
+                        .Select(episode => new Entry(show, episode, DateOnly.Parse(episode.AirDate!))).ToArray();
+                }
+                catch (TmdbException) { return []; }
+            }));
+            list.AddRange(followed.SelectMany(entries => entries));
+        }
+        episodes = list.OrderBy(e => e.Date).ToList();
+    }
+}

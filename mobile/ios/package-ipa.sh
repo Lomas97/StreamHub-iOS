@@ -10,9 +10,20 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+edition="${STREAMHUB_IOS_EDITION:-personal}"
+case "$edition" in
+    friends) edition_flags=(-p:FriendsEdition=true) ;;
+    personal) edition_flags=(-p:FriendsEdition=false) ;;
+    *) echo "Edición iOS no reconocida." >&2; exit 1 ;;
+esac
+if [[ -n "${STREAMHUB_RELEASE_VERSION:-}" || -n "${STREAMHUB_RELEASE_BUILD:-}" ]]; then
+    [[ "${STREAMHUB_RELEASE_VERSION:-}" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+    [[ "${STREAMHUB_RELEASE_BUILD:-}" =~ ^[1-9][0-9]*$ ]]
+    edition_flags+=("-p:ApplicationDisplayVersion=$STREAMHUB_RELEASE_VERSION" "-p:ApplicationVersion=$STREAMHUB_RELEASE_BUILD")
+fi
 dotnet build "$repo/StreamHub.iOS/StreamHub.iOS.csproj" \
     -c Release -f net10.0-ios -r ios-arm64 \
-    -p:EnableCodeSigning=false -p:CodesignRequireProvisioningProfile=false -p:BuildIpa=false
+    -p:EnableCodeSigning=false -p:CodesignRequireProvisioningProfile=false -p:BuildIpa=false "${edition_flags[@]}"
 
 mkdir -p "$work/Payload" "$output_dir"
 app="$work/Payload/StreamHub.app"
@@ -62,6 +73,11 @@ if codesign --display "$binary" >/dev/null 2>&1 ||
     exit 1
 fi
 package "$output_dir/StreamHub.ipa"
+if [[ -n "${STREAMHUB_RELEASE_VERSION:-}" ]]; then
+    python3 "$repo/mobile/ios/release-metadata.py" "$output_dir/StreamHub.ipa" "$edition" \
+        "$STREAMHUB_RELEASE_VERSION" "$STREAMHUB_RELEASE_BUILD" \
+        "${STREAMHUB_MINIMUM_VERSION:?}" "${STREAMHUB_RELEASE_NOTES:?}"
+fi
 
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict --deep --verbose=2 "$app"

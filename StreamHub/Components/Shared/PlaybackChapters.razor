@@ -1,0 +1,97 @@
+@inject PlaybackSegments Segments
+@inject IntroDbClient IntroDb
+
+<div class="chapter-tools">
+    @foreach (var segment in stored)
+    {
+        <button class="btn-tv sutil" type="button" data-nav hidden data-player-segment="@segment.Kind"
+                data-player-start="@segment.Start.ToString(System.Globalization.CultureInfo.InvariantCulture)"
+                data-player-end="@segment.End.ToString(System.Globalization.CultureInfo.InvariantCulture)">Saltar @Label(segment.Kind)</button>
+    }
+    <details>
+        <summary data-nav>Intervalos de vídeo</summary>
+        <p>Indica los segundos de inicio y fin para esta versión.</p>
+        <label>Intervalo
+            <select class="campo" data-nav @bind="kind">
+                <option value="intro">Introducción</option><option value="recap">Resumen</option><option value="credits">Créditos</option>
+            </select>
+        </label>
+        <label>Inicio <input class="campo" type="number" min="0" step=".1" data-nav @bind="start" /></label>
+        <label>Fin <input class="campo" type="number" min="0" step=".1" data-nav @bind="end" /></label>
+        <div class="acciones">
+            <button class="btn-tv sutil" data-nav type="button" @onclick="SaveAsync">Guardar</button>
+            @if (stored.Any(item => item.Kind == kind))
+            {
+                <button class="btn-tv sutil" data-nav type="button" @onclick="RemoveAsync">Quitar intervalo</button>
+            }
+        </div>
+        @if (ImdbId is not null)
+        {
+            <button class="btn-tv sutil" data-nav type="button" disabled="@lookingUp" @onclick="LookupAsync">Buscar en IntroDB</button>
+        }
+        @if (status is not null) { <p role="status">@status</p> }
+    </details>
+</div>
+
+@code {
+    [Parameter] public int ProfileId { get; set; }
+    [Parameter] public int TmdbId { get; set; }
+    [Parameter, EditorRequired] public string MediaType { get; set; } = "";
+    [Parameter] public string? ImdbId { get; set; }
+    [Parameter] public SourceEpisode? Episode { get; set; }
+
+    private PlaybackSegment[] stored = [];
+    private string kind = "intro";
+    private string? status;
+    private double start, end;
+    private bool lookingUp;
+    private (int Profile, int Tmdb, string Kind, SourceEpisode? Episode)? key;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var requested = (ProfileId, TmdbId, MediaType, Episode);
+        if (requested == key) return;
+        key = requested;
+        stored = [];
+        status = null;
+        start = end = 0;
+        var result = await Segments.GetAsync(requested.ProfileId, requested.TmdbId, requested.MediaType, requested.Episode);
+        if (requested == key) stored = result;
+    }
+
+    private async Task LookupAsync()
+    {
+        var requested = key;
+        lookingUp = true;
+        try
+        {
+            var results = await IntroDb.FindAsync(ImdbId, MediaType, Episode, CancellationToken.None);
+            if (requested != key) return;
+            if (results.Length == 0) { status = "IntroDB no devolvió intervalos para este título."; return; }
+            stored = stored.Concat(results).DistinctBy(item => item.Kind).ToArray();
+            status = "Intervalos de IntroDB cargados para esta reproducción. Comprueba que coincidan con tu versión.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or TaskCanceledException)
+        {
+            if (requested == key) status = "No se pudo consultar IntroDB.";
+        }
+        finally { lookingUp = false; }
+    }
+
+    private Task SaveAsync() => UpdateAsync([.. stored.Where(item => item.Kind != kind), new(kind, start, end)]);
+    private Task RemoveAsync() => UpdateAsync(stored.Where(item => item.Kind != kind).ToArray());
+
+    private async Task UpdateAsync(PlaybackSegment[] value)
+    {
+        try
+        {
+            await Segments.SaveAsync(ProfileId, TmdbId, MediaType, Episode, value);
+            stored = value;
+            status = "Intervalos guardados.";
+        }
+        catch (InvalidOperationException ex) { status = ex.Message; }
+        catch (JSException) { status = "No se pudieron guardar los intervalos."; }
+    }
+
+    private static string Label(string type) => type switch { "intro" => "introducción", "recap" => "resumen", _ => "créditos" };
+}

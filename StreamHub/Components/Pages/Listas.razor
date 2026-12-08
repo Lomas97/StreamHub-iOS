@@ -1,0 +1,219 @@
+﻿@page "/listas"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject PersonalListService Lists
+@inject IMediaLookupService Lookup
+@inject IJSRuntime JS
+
+<PageTitle>Listas · StreamHub</PageTitle>
+<h1>Listas personalizadas</h1>
+<a class="btn-tv sutil" data-nav href="/mi-lista">Volver a Mi lista</a>
+@if (!Ready) { <CatalogSkeleton /> }
+else if (Error is not null) { <ErrorState Message="@Error" OnRetry="ReloadAsync" /> }
+else
+{
+    <div class="barra-filtros">
+        <label>Lista
+            <select class="campo" data-nav value="@(selected?.Id.ToString() ?? "")" @onchange="PickAsync">
+                <option value="">Nueva lista</option>
+                @foreach (var item in lists) { <option value="@item.Id">@item.Name</option> }
+            </select>
+        </label>
+        <label>Importar JSON <InputFile accept=".json,application/json" OnChange="ImportAsync" /></label>
+    </div>
+    <div class="formulario">
+        <label>Nombre <input class="campo" data-nav maxlength="60" @bind="listName" /></label>
+        <label>Descripción <textarea class="campo" data-nav maxlength="500" @bind="description"></textarea></label>
+        <div class="acciones">
+            <button class="btn-tv primario" type="button" data-nav disabled="@SelectionChanged" @onclick="SaveAsync">Guardar lista</button>
+            @if (SelectionChanged)
+            {
+                <button class="btn-tv sutil" type="button" data-nav @onclick="OpenLatestAsync">Abrir lista actual</button>
+            }
+            @if (selected is not null)
+            {
+                <button class="btn-tv" type="button" data-nav @onclick="DuplicateAsync">Duplicar</button>
+                <button class="btn-tv" type="button" data-nav @onclick="ExportAsync">Exportar</button>
+                @if (confirmDelete)
+                {
+                    <button class="btn-tv peligro" type="button" data-nav disabled="@SelectionChanged" @onclick="DeleteAsync">Confirmar eliminación</button>
+                    <button class="btn-tv sutil" type="button" data-nav @onclick="() => confirmDelete = false">Cancelar</button>
+                }
+                else { <button class="btn-tv sutil" type="button" data-nav @onclick="() => confirmDelete = true">Eliminar lista</button> }
+            }
+        </div>
+    </div>
+    @if (SelectionChanged)
+    {
+        <p role="status">La lista cambió en otro dispositivo. Puedes duplicar tu borrador o abrir la lista actual.</p>
+    }
+    @if (status is not null) { <p role="status">@status</p> }
+    @if (selected is not null)
+    {
+        <div class="barra-filtros">
+            <label>Buscar en esta lista <input class="campo" type="search" data-nav @bind="filter" @bind:event="oninput" /></label>
+            <label>Orden
+                <select class="campo" data-nav @bind="sort">
+                    <option value="">Manual</option><option value="name">Título</option><option value="added">Fecha de incorporación</option>
+                    <option value="rating">Valoración</option><option value="year">Año</option>
+                </select>
+            </label>
+        </div>
+        @if (items.Count == 0) { <p>Añade títulos desde Más información en la ficha de una película o serie.</p> }
+        <ol class="history-list">
+            @foreach (var item in Visible)
+            {
+                var index = items.IndexOf(item);
+                <li class="history-entry" @key="item">
+                    <a data-nav href="@Href(item.MediaType, item.TmdbId)">@Title(item)</a>
+                    <div class="acciones">
+                        @if (sort.Length == 0 && filter.Length == 0)
+                        {
+                            <button class="btn-tv sutil" type="button" data-nav disabled="@(index == 0)" @onclick="() => Move(index, -1)">Subir</button>
+                            <button class="btn-tv sutil" type="button" data-nav disabled="@(index == items.Count - 1)" @onclick="() => Move(index, 1)">Bajar</button>
+                        }
+                        <button class="btn-tv sutil" type="button" data-nav @onclick="() => items.Remove(item)">Quitar</button>
+                    </div>
+                </li>
+            }
+        </ol>
+    }
+}
+
+@code {
+    private List<PersonalListView> lists = [];
+    private PersonalListView? selected;
+    private List<PersonalListItem> items = [];
+    private readonly Dictionary<(string, int), MediaSummary> metadata = [];
+    private string listName = "", description = "", filter = "", sort = "";
+    private string? status;
+    private bool confirmDelete;
+    protected override bool RefreshOnLibrarySync => true;
+    private PersonalListView? LatestSelection => lists.Find(row => row.Id == selected?.Id);
+    private bool SelectionChanged => selected is not null &&
+        (LatestSelection is not { } latest || latest.Name != selected.Name ||
+         latest.Description != selected.Description || !latest.Items.SequenceEqual(selected.Items));
+
+    private async Task OpenLatestAsync() =>
+        await PickAsync(new ChangeEventArgs { Value = LatestSelection?.Id.ToString() });
+    private MediaSummary? Media(PersonalListItem item) => metadata.GetValueOrDefault((item.MediaType, item.TmdbId));
+    private string Title(PersonalListItem item) => Media(item)?.DisplayTitle ?? $"{(item.MediaType == "tv" ? "Serie" : "Película")} {item.TmdbId}";
+
+    private IEnumerable<PersonalListItem> Visible
+    {
+        get
+        {
+            var matching = items.Where(item => Title(item).Contains(filter.Trim(), StringComparison.CurrentCultureIgnoreCase));
+            return sort switch
+            {
+                "name" => matching.OrderBy(Title, StringComparer.CurrentCultureIgnoreCase),
+                "added" => matching.OrderByDescending(item => item.AddedAt),
+                "rating" => matching.OrderByDescending(item => Media(item)?.VoteAverage),
+                "year" => matching.OrderByDescending(item => Media(item)?.DisplayDate),
+                _ => matching
+            };
+        }
+    }
+
+    protected override async Task LoadAsync(CancellationToken ct) => lists = await Lists.GetAsync(Profile!.Id, ct);
+
+    private async Task PickAsync(ChangeEventArgs args)
+    {
+        var target = int.TryParse(args.Value?.ToString(), out var id) ? lists.Find(row => row.Id == id) : null;
+        SetSelection(target);
+        status = null;
+        if (target is null) return;
+        var missing = items.Where(item => !metadata.ContainsKey((item.MediaType, item.TmdbId)))
+            .Select(item => new LibraryEntry(item.TmdbId, item.MediaType, item.AddedAt)).ToArray();
+        foreach (var batch in missing.Chunk(8))
+        {
+            var found = await Lookup.GetSummariesAsync(batch, Active.Language, batch.Length, Cts.Token);
+            if (target != selected) return;
+            foreach (var item in found)
+                if (item.MediaType is not null) metadata[(item.MediaType, item.Id)] = item;
+        }
+    }
+
+    private void SetSelection(PersonalListView? list)
+    {
+        selected = list;
+        items = list?.Items.ToList() ?? [];
+        listName = list?.Name ?? "";
+        description = list?.Description ?? "";
+        confirmDelete = false;
+        sort = filter = "";
+    }
+
+    private void Move(int index, int direction)
+    {
+        var target = index + direction;
+        if (index < 0 || target < 0 || target >= items.Count) return;
+        (items[index], items[target]) = (items[target], items[index]);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (SelectionChanged) return;
+        await PerformAsync(async () =>
+        {
+            await Lists.SaveAsync(Profile!.Id, selected?.Id, listName, description, items, Cts.Token, selected);
+            await LoadAsync(Cts.Token);
+            SetSelection(lists.Find(list => list.Name == listName.Trim()));
+        }, "Lista guardada.");
+    }
+
+    private async Task DuplicateAsync()
+    {
+        if (selected is null) return;
+        var name = listName.Trim();
+        var root = name[..Math.Min(43, name.Length)];
+        var copy = root + " (copia)";
+        for (var number = 2; lists.Any(row => row.Name == copy); number++) copy = $"{root} (copia {number})";
+        await PerformAsync(async () =>
+        {
+            await Lists.SaveAsync(Profile!.Id, null, copy, description, items, Cts.Token);
+            await LoadAsync(Cts.Token);
+            SetSelection(lists.Find(row => row.Name == copy));
+        }, "Lista duplicada.");
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (selected is null || !confirmDelete || SelectionChanged) return;
+        await PerformAsync(async () =>
+        {
+            await Lists.DeleteAsync(Profile!.Id, selected.Id, Cts.Token, selected);
+            await LoadAsync(Cts.Token);
+            SetSelection(null);
+        }, "Lista eliminada.");
+    }
+
+    private async Task ImportAsync(InputFileChangeEventArgs args)
+    {
+        await PerformAsync(async () =>
+        {
+            await using var stream = args.File.OpenReadStream(120_000, Cts.Token);
+            using var reader = new StreamReader(stream);
+            await Lists.ImportAsync(Profile!.Id, await reader.ReadToEndAsync(Cts.Token), Cts.Token);
+            await LoadAsync(Cts.Token);
+        }, "Lista importada.");
+    }
+
+    private async Task ExportAsync()
+    {
+        if (selected is null) return;
+        await JS.InvokeVoidAsync("streamhub.downloadList", PersonalListService.Export(new(selected.Id, listName, description, items)));
+    }
+
+    private async Task PerformAsync(Func<Task> action, string success)
+    {
+        try { await action(); status = success; }
+        catch (InvalidOperationException ex)
+        {
+            status = ex.Message;
+            await LoadAsync(Cts.Token);
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or IOException)
+        { status = "No se pudo leer el archivo de lista."; }
+    }
+}

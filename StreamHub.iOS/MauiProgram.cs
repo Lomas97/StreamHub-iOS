@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific;
 using StreamHub.Mobile;
+using StreamHub.Services;
 using Foundation;
 using WebKit;
 
@@ -15,10 +16,19 @@ internal static class MauiProgram
         var builder = MauiApp.CreateBuilder();
         builder.UseMauiApp<App>();
         builder.Services.AddMauiBlazorWebView();
-        builder.Services.AddLocalStreamHub(builder.Configuration, FileSystem.AppDataDirectory);
+#if FRIENDS_EDITION
+        const string edition = "friends";
+        builder.Services.AddSingleton(new PersonalSeed(null));
+#else
+        const string edition = "personal";
         var bundle = NSBundle.MainBundle.BundlePath;
         builder.Services.AddSingleton(new PersonalSeed(Path.Combine(bundle, "streamhub-personal.seed"),
             Path.Combine(bundle, "streamhub-credentials.seed")));
+#endif
+        builder.Services.AddLocalStreamHub(builder.Configuration, FileSystem.AppDataDirectory,
+            edition, "ios", Microsoft.Maui.ApplicationModel.AppInfo.Current.Version,
+            Microsoft.Maui.ApplicationModel.AppInfo.Current.BuildString, typeof(MauiProgram).Assembly,
+            uri => Microsoft.Maui.ApplicationModel.Launcher.Default.TryOpenAsync(uri));
         builder.Services.AddSingleton<IDeviceSecrets, KeychainSecrets>();
         builder.Services.AddSingleton<IProviderPlayer, ProviderPlayer>();
         builder.Services.AddSingleton<IPairingScanner, PairingScanner>();
@@ -39,7 +49,7 @@ internal sealed class KeychainSecrets : IDeviceSecrets
     }
 }
 
-internal sealed class App : Microsoft.Maui.Controls.Application
+internal sealed class App(RemoteConfiguration remote) : Microsoft.Maui.Controls.Application
 {
     private PlayerNavigationDelegate? playerNavigation;
 
@@ -65,7 +75,9 @@ internal sealed class App : Microsoft.Maui.Controls.Application
         };
         var page = new ContentPage { Content = browser };
         page.On<Microsoft.Maui.Controls.PlatformConfiguration.iOS>().SetUseSafeArea(true);
-        return new Window(page);
+        var window = new Window(page);
+        window.Activated += (_, _) => _ = remote.RefreshOnActivationAsync(CancellationToken.None);
+        return window;
     }
 }
 

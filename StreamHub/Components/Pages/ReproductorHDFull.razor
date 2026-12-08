@@ -1,0 +1,271 @@
+@page "/reproductor/hdfull"
+@implements IDisposable
+@inject MediaSources Sources
+@inject IJSRuntime JS
+@inject ILogger<ReproductorHDFull> Logger
+
+<PageTitle>Reproductor HDFull · StreamHub</PageTitle>
+
+<section class="hdfull-player-page">
+    <header class="hdfull-player-header">
+        <a class="btn-tv" data-nav href="@BackUrl">@(BackUrl == "/" ? "← Inicio" : "← Volver a la ficha")</a>
+        <h1>Reproductor HDFull</h1>
+        @if (playback is not null)
+        {
+            <a class="btn-tv" data-nav href="@playback.Page" target="_blank" rel="noopener noreferrer">Abrir ficha en HDFull</a>
+        }
+    </header>
+
+    @if (loading)
+    {
+        <p role="status">Buscando fuentes de vídeo…</p>
+    }
+    else if (error is not null)
+    {
+        <p role="alert">@error</p>
+    }
+    else if (selectedVersion is { Kind: HDFullVersionKind.Embed, Url: { } embed })
+    {
+        <div class="hdfull-player-frame">
+            <iframe @key="(embed, desktopHost, powvideoCompatibilityUrl)" src="@embed" title="@($"Reproductor de {embed.Host}")"
+                    sandbox="@((!desktopHost && powvideoCompatibilityUrl != embed) || EmbedDiagnostics.HDFullRequiresSandbox(embed) ? "allow-scripts allow-same-origin" : null)"
+                    allow="autoplay; fullscreen; encrypted-media; picture-in-picture; camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'"
+                    allowfullscreen referrerpolicy="strict-origin-when-cross-origin" @onerror="() => ShowPlaybackError(embed)"></iframe>
+        </div>
+        @if (!desktopHost && EmbedDiagnostics.IsPowvideoEmbed(embed))
+        {
+            <button type="button" class="btn-tv sutil" data-nav
+                    @onclick="() => powvideoCompatibilityUrl = powvideoCompatibilityUrl == embed ? null : embed">
+                @(powvideoCompatibilityUrl == embed ? "Volver a bloquear ventanas de Powvideo" : "Activar compatibilidad con Powvideo")
+            </button>
+            @if (powvideoCompatibilityUrl != embed)
+            {
+                <p>La compatibilidad puede permitir ventanas emergentes en el navegador.</p>
+            }
+        }
+    }
+    else if (selectedVersion is { Kind: HDFullVersionKind.Direct, Url: { } direct })
+    {
+        var hls = direct.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
+        <video @key="direct" class="hdfull-player-frame" src="@(hls ? null : direct)"
+               data-hls-url="@(hls ? direct.AbsoluteUri : null)" autoplay
+               controls playsinline @onerror="() => ShowPlaybackError(direct)"></video>
+    }
+    else
+    {
+        <p role="alert">@(playback?.Diagnostic ??
+            $"No hay una versión reproducible en {HDFullPlaybackSelection.Label(currentLanguage)}.")</p>
+    }
+
+    @if (availableLanguages.Count > 1)
+    {
+        <div class="acciones" role="group" aria-label="Idiomas disponibles">
+            @foreach (var language in availableLanguages)
+            {
+                <button type="button" class="btn-tv" data-nav aria-pressed="@(currentLanguage == language)"
+                        @onclick="() => SelectLanguage(language)">@HDFullPlaybackSelection.Label(language)</button>
+            }
+        </div>
+    }
+
+    @if (selectedVersion is not null)
+    {
+        @if (playbackError)
+        {
+            <p role="alert">El reproductor no pudo cargar esta fuente.</p>
+        }
+        <p role="status">Servidor @selectedVersion.Url!.Host · Fuente @(sourceIndex + 1) de @alternatives.Count</p>
+        <label>Proveedor y servidor
+            <select class="campo" data-nav @onchange="SelectServer">
+                @for (var index = 0; index < alternatives.Count; index++)
+                {
+                    var option = alternatives[index];
+                    <option value="@index" selected="@(sourceIndex == index)">HDFull · @(option.Provider ?? option.Url!.IdnHost) @option.Quality</option>
+                }
+            </select>
+        </label>
+    }
+
+    @if (playback?.DiagnosticReport is { } report)
+    {
+        <details>
+            <summary>Diagnóstico de reproducción para compartir</summary>
+            <p>Copia el bloque completo, desde «HDFull DIAGNÓSTICO DE REPRODUCCIÓN» hasta «FIN HDFull DIAGNÓSTICO».</p>
+            <pre style="white-space: pre-wrap">@report</pre>
+        </details>
+    }
+</section>
+
+<style>
+    .hdfull-player-page { width: min(1500px, 100%); margin: 0 auto; padding: 1rem; }
+    .hdfull-player-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+    .hdfull-player-header h1 { margin: 0; }
+    .hdfull-player-frame { display: block; width: min(100%, 142vh); aspect-ratio: 16 / 9; background: #000; border-radius: 12px; overflow: hidden; }
+    .hdfull-player-frame iframe { display: block; width: 100%; height: 100%; border: 0; }
+</style>
+
+@code {
+    private bool desktopHost;
+    private Uri? powvideoCompatibilityUrl;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            desktopHost = await JS.InvokeAsync<bool>("streamhub.isDesktopHost");
+            if (desktopHost) StateHasChanged();
+        }
+        catch (JSDisconnectedException) { }
+        catch (JSException) { Logger.LogDebug("No se pudo detectar el host de escritorio."); }
+    }
+
+    [SupplyParameterFromQuery(Name = "url")] public string? RequestedUrl { get; set; }
+    [SupplyParameterFromQuery(Name = "season")] public string? Season { get; set; }
+    [SupplyParameterFromQuery(Name = "episode")] public string? Episode { get; set; }
+
+    [SupplyParameterFromQuery(Name = "language")] public string? Language { get; set; }
+
+    private SourcePlayback? playback;
+    [SupplyParameterFromQuery(Name = "movieId")] public string? MovieId { get; set; }
+    [SupplyParameterFromQuery(Name = "seriesId")] public string? SeriesId { get; set; }
+
+    private string BackUrl
+    {
+        get
+        {
+            var route = int.TryParse(MovieId, out var movieId) && movieId > 0 ? $"/pelicula/{movieId}" :
+                int.TryParse(SeriesId, out var seriesId) && seriesId > 0 ? $"/serie/{seriesId}" : "/";
+            return route != "/" && Language is "es-ES" or "es-MX" or "en-US"
+                ? $"{route}?language={Language}" : route;
+        }
+    }
+
+    private string? currentLanguage;
+    private IReadOnlyList<string> availableLanguages = [];
+    private IReadOnlyList<HDFullVersion> versions = [];
+    private IReadOnlyList<HDFullVersion> alternatives = [];
+    private int sourceIndex;
+    private HDFullVersion? selectedVersion => sourceIndex < alternatives.Count ? alternatives[sourceIndex] : null;
+
+    private CancellationTokenSource? request;
+    private string? error;
+    private bool loading;
+    private bool playbackError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        request?.Cancel();
+        using var current = new CancellationTokenSource();
+        request = current;
+        loading = true;
+        playback = null;
+        error = null;
+        versions = [];
+        alternatives = [];
+        availableLanguages = [];
+        currentLanguage = Language ?? "es-ES";
+        sourceIndex = 0;
+        playbackError = false;
+        try
+        {
+            if (!TryReadNumber(Season, out var season) || !TryReadNumber(Episode, out var episode))
+            {
+                error = "La temporada o el episodio de la ficha no tiene un formato válido.";
+                return;
+            }
+
+            var result = await Sources.Get("hdfull").GetPlaybackAsync(new("", null, RequestedUrl, []),
+                season is not null || episode is not null
+                    ? new SourceEpisode(season ?? -1, episode ?? -1)
+                    : null, current.Token);
+            if (!current.IsCancellationRequested)
+            {
+                playback = result;
+                versions = result.Options.Select(option => new HDFullVersion(
+                    option.Mode switch
+                    {
+                        PlaybackMode.Direct => HDFullVersionKind.Direct,
+                        PlaybackMode.Embed => HDFullVersionKind.Embed,
+                        _ => HDFullVersionKind.Unavailable
+                                        }, option.Url, option.Provider, option.Audio, option.Subtitles, option.Quality, option.Error)).ToArray();
+                availableLanguages = new[] { "es-ES", "es-MX", "en-US" }
+                    .Where(language => HDFullPlaybackSelection.Select(versions, language) is not null).ToArray();
+                SelectLanguage(currentLanguage);
+            }
+        }
+        catch (HDFullException ex)
+        {
+            if (!current.IsCancellationRequested)
+                error = ex.Message;
+        }
+        catch (OperationCanceledException) when (current.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            var reference = Guid.NewGuid().ToString("N")[..12];
+            Logger.LogError("HDFull reproductor {Reference}: fallo inesperado {ExceptionType}{NewLine}{StackTrace}",
+                reference, ex.GetType().FullName, Environment.NewLine, ex.StackTrace);
+            if (!current.IsCancellationRequested)
+                error = $"No se pudo preparar la reproducción de HDFull. Referencia del registro: {reference}.";
+        }
+        finally
+        {
+            if (request == current)
+            {
+                request = null;
+                loading = false;
+            }
+        }
+    }
+
+    private static bool TryReadNumber(string? input, out int? number)
+    {
+        number = null;
+        if (input is null)
+            return true;
+        if (!int.TryParse(input, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var value))
+            return false;
+        number = value;
+        return true;
+    }
+
+    private void SelectLanguage(string? language)
+    {
+        currentLanguage = language;
+        alternatives = HDFullPlaybackSelection.Alternatives(versions, language);
+        sourceIndex = 0;
+        playbackError = false;
+    }
+
+    private void TryAnotherServer()
+    {
+        if (sourceIndex + 1 >= alternatives.Count)
+            return;
+        sourceIndex++;
+        playbackError = false;
+    }
+
+    private void SelectServer(ChangeEventArgs args)
+    {
+        if (int.TryParse(args.Value?.ToString(), out var index) && index >= 0 && index < alternatives.Count)
+        {
+            sourceIndex = index;
+            playbackError = false;
+        }
+    }
+
+    private void ShowPlaybackError(Uri source)
+    {
+        if (selectedVersion?.Url != source)
+            return;
+        if (sourceIndex + 1 >= alternatives.Count)
+            playbackError = true;
+        else
+            TryAnotherServer();
+    }
+
+    public void Dispose() => request?.Cancel();
+}

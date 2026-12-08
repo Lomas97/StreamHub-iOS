@@ -16,6 +16,12 @@ public class Profile
     public string Region { get; set; } = "ES";
     public string? PreferredPlaybackLanguage { get; set; }
     public string SyncId { get; set; } = Guid.NewGuid().ToString("N");
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? SyncBaselineJson { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? SyncClientLink { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ExperienceJson { get; set; }
 
     public List<UserProvider> Providers { get; set; } = [];
     public List<WatchlistItem> Watchlist { get; set; } = [];
@@ -66,6 +72,7 @@ public class WatchProgress
     public double? DurationSeconds { get; set; }
     public bool HiddenFromContinue { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? ResetAt { get; set; }
 }
 
 public class HDFullAccount
@@ -78,6 +85,7 @@ public class HDFullAccount
 }
 public sealed class PersonalList
 {
+    public string SyncId { get; set; } = Guid.NewGuid().ToString("N");
     public int Id { get; set; }
     public int ProfileId { get; set; }
     public string Name { get; set; } = "";
@@ -96,6 +104,7 @@ public sealed class PlaybackSession
     public DateTime LastActivity { get; set; }
     public double EffectiveSeconds { get; set; }
     public bool Completed { get; set; }
+    public bool Deleted { get; set; }
 }
 
 public sealed class SeriesFollow

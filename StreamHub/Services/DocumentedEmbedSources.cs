@@ -3,7 +3,7 @@ using System.Globalization;
 namespace StreamHub.Services;
 
 internal abstract class DocumentedEmbedSource(string id, string name, bool hasDocumentedEmbed = true,
-    bool enabledByDefault = true) : IMediaSourceProvider
+    bool enabledByDefault = true, RemoteConfiguration? remote = null) : IMediaSourceProvider
 {
     public string Id => id;
     public string Name => name;
@@ -30,37 +30,40 @@ internal abstract class DocumentedEmbedSource(string id, string name, bool hasDo
             !Supports(parts[0]))
             return Task.FromResult(new SourcePlayback(null, []));
 
+        var local = EmbedUrl(id, episode);
+        var url = remote?.EmbedBaseFor(Id) is { } endpoint
+            ? new Uri(endpoint, local.PathAndQuery.TrimStart('/')) : local;
         return Task.FromResult(new SourcePlayback(null,
-            [new(EmbedUrl(id, episode), PlaybackMode.Embed, Name, null, null, null, SourceId: Id, HasDocumentedEmbed: hasDocumentedEmbed)]));
+            [new(url, PlaybackMode.Embed, Name, null, null, null, SourceId: Id, HasDocumentedEmbed: hasDocumentedEmbed)]));
     }
 
     protected abstract Uri EmbedUrl(int id, SourceEpisode? episode);
 }
 
-internal sealed class RiveSource() : DocumentedEmbedSource("rive", "Rive")
+internal sealed class RiveSource(RemoteConfiguration? remote = null) : DocumentedEmbedSource("rive", "Rive", remote: remote)
 {
     protected override Uri EmbedUrl(int id, SourceEpisode? episode) => new(episode is null
         ? FormattableString.Invariant($"https://watch.rivestream.app/embed?type=movie&id={id}")
         : FormattableString.Invariant($"https://watch.rivestream.app/embed?type=tv&id={id}&season={episode.Season}&episode={episode.Number}"));
 }
 
-internal sealed class ChillflixSource() : DocumentedEmbedSource("chillflix", "Chillflix")
+internal sealed class ChillflixSource(RemoteConfiguration? remote = null) : DocumentedEmbedSource("chillflix", "Chillflix", remote: remote)
 {
     protected override Uri EmbedUrl(int id, SourceEpisode? episode) => new(episode is null
         ? FormattableString.Invariant($"https://www.chillflix.pw/embed/movie/{id}?autoplay=false&watchparty=false")
         : FormattableString.Invariant($"https://www.chillflix.pw/embed/tv/{id}/{episode.Season}/{episode.Number}?autoplay=false&watchparty=false"));
 }
 
-internal sealed class VidLinkEmbedSource(bool enabledByDefault = false)
-    : DocumentedEmbedSource("vidlink", "VidLink", enabledByDefault: enabledByDefault)
+internal sealed class VidLinkEmbedSource(bool enabledByDefault = false, RemoteConfiguration? remote = null)
+    : DocumentedEmbedSource("vidlink", "VidLink", enabledByDefault: enabledByDefault, remote: remote)
 {
     protected override Uri EmbedUrl(int id, SourceEpisode? episode) => new(episode is null
         ? FormattableString.Invariant($"https://vidlink.pro/movie/{id}?autoplay=false")
         : FormattableString.Invariant($"https://vidlink.pro/tv/{id}/{episode.Season}/{episode.Number}?autoplay=false"));
 }
 
-internal sealed class DirectoryEmbedSource(DirectoryEmbedDefinition definition, bool enabledByDefault)
-    : DocumentedEmbedSource(definition.Id, definition.Name, enabledByDefault: enabledByDefault)
+internal sealed class DirectoryEmbedSource(DirectoryEmbedDefinition definition, bool enabledByDefault, RemoteConfiguration? remote = null)
+    : DocumentedEmbedSource(definition.Id, definition.Name, enabledByDefault: enabledByDefault, remote: remote)
 {
     internal static IReadOnlyList<DirectoryEmbedDefinition> All { get; } =
     [

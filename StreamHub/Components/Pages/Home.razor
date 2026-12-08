@@ -1,0 +1,302 @@
+@page "/"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject ITmdbClient Tmdb
+@inject ILibraryService Library
+@inject WatchlistCardState WatchlistCards
+@inject IProgressService Progress
+@inject IMediaLookupService Lookup
+@inject IJSRuntime JS
+@inject ProfileExperienceStore Experience
+
+<PageTitle>StreamHub</PageTitle>
+
+@if (!Ready) { <CatalogSkeleton /> }
+else
+{
+    <UpdateNotice PanelClass="account-settings__card" ButtonClass="btn-tv sutil" ActionsClass="acciones" />
+    <ProviderBar Selected="platform" OnSelect="SelectPlatform" />
+    @if (Error is not null)
+    {
+        <ErrorState Message="@Error" OnRetry="ReloadAsync" />
+    }
+
+    @if (hero is not null)
+    {
+        <HeroBanner Media="hero" MediaType="@(hero.MediaType ?? "movie")"
+                    InWatchlist="heroInList" OnToggleWatchlist="ToggleHeroList"
+                    CanRotate="@(featuredTitles.Count > 1)" OnRotate="ChangeHeroAsync" />
+    }
+
+    @foreach (var section in sections.Where(item => item.Visible))
+    {
+        switch (section.Id)
+        {
+            case "week":
+                @if (semana.Count > 0)
+                {
+                    <div class="fila-titulo">
+                        <button type="button" class="btn-tv sutil" data-nav @onclick="Reroll">Ver otras recomendaciones</button>
+                    </div>
+                    <Carousel Title="Recomendaciones de la semana">
+                        @foreach (var m in semana) { <MediaCard Media="m" MediaType="@m.MediaType" Subtitle="@($"★ {m.VoteAverage:0.0}")" /> }
+                    </Carousel>
+                }
+                break;
+            case "personal":
+                @if (paraTi.Count > 0)
+                {
+                    <Carousel Title="@($"Para ti, {Profile!.Name}")">
+                        @foreach (var m in paraTi) { <MediaCard Media="m" MediaType="@m.MediaType" Subtitle="@($"★ {m.VoteAverage:0.0}")" /> }
+                    </Carousel>
+                }
+                break;
+            case "continue":
+                @if (continuar.Count > 0)
+                {
+                    <Carousel Title="Continuar viendo">
+                        @foreach (var c in continuar)
+                        {
+                            <div class="continue-card" role="listitem">
+                                <MediaCard Media="c.Media" MediaType="@c.MediaType" ImagePath="@c.ImagePath" Subtitle="@c.Subtitle"
+                                           SeasonNumber="c.SeasonNumber" EpisodeNumber="c.EpisodeNumber" Percent="c.Percent" Wide="true" />
+                                <button class="btn-tv sutil" type="button" data-nav @onclick="() => HideContinueAsync(c)"
+                                        aria-label="@($"Quitar {c.Media.DisplayTitle} de Continuar viendo")">Quitar</button>
+                            </div>
+                        }
+                    </Carousel>
+                }
+                break;
+            case "watchlist":
+                @if (miLista.Count > 0)
+                {
+                    <Carousel Title="Mi lista">
+                        @foreach (var m in miLista) { <MediaCard Media="m" MediaType="@m.MediaType" /> }
+                    </Carousel>
+                }
+                break;
+            case "newmovies":
+                @if (novedadesPelis.Count > 0)
+                {
+                    <Carousel Title="@($"Novedades en {PlatformLabel}: películas")">
+                        @foreach (var m in novedadesPelis) { <MediaCard Media="m" MediaType="movie" /> }
+                    </Carousel>
+                }
+                break;
+            case "newtv":
+                @if (novedadesSeries.Count > 0)
+                {
+                    <Carousel Title="@($"Novedades en {PlatformLabel}: series")">
+                        @foreach (var m in novedadesSeries) { <MediaCard Media="m" MediaType="tv" /> }
+                    </Carousel>
+                }
+                break;
+            case "top":
+                @if (tendencias.Count > 0)
+                {
+                    <Carousel Title="Top 10 de la semana">
+                        @for (var i = 0; i < Math.Min(10, tendencias.Count); i++)
+                        {
+                            var title = tendencias[i];
+                            <div class="rank-item" role="listitem">
+                                <span aria-hidden="true">@(i + 1)</span>
+                                <MediaCard Media="title" MediaType="@title.MediaType" Subtitle="@($"Puesto {i + 1}")" />
+                            </div>
+                        }
+                    </Carousel>
+                }
+                break;
+            case "oscar-latest":
+                @if (platform is null)
+                {
+                    <OscarShelf Language="@Active.Language" />
+                }
+                break;
+            case "oscar-history":
+                @if (platform is null)
+                {
+                    <OscarShelf Language="@Active.Language" Historical="true" />
+                }
+                break;
+            case "genres":
+                @foreach (var g in generos)
+                {
+                    <Carousel Title="@g.Name" MoreHref="@($"/explorar?genero={g.Id}")">
+                        @foreach (var m in g.Items) { <MediaCard Media="m" MediaType="movie" /> }
+                    </Carousel>
+                }
+                break;
+        }
+    }
+
+}
+
+@code {
+    private record GenreRow(int Id, string Name, List<MediaSummary> Items);
+
+    private PlatformInfo? platform;
+    private List<MediaSummary> semanaPool = [];
+    private List<MediaSummary> semana = [];
+    private List<MediaSummary> paraTiPool = [];
+    private List<MediaSummary> paraTi = [];
+    private MediaSummary? hero;
+    private bool heroInList;
+    private List<MediaSummary> featuredTitles = [];
+    private int featuredIndex;
+    private List<ContinueItem> continuar = [];
+    private List<MediaSummary> miLista = [];
+    private List<MediaSummary> tendencias = [];
+    private List<MediaSummary> novedadesPelis = [];
+    private List<MediaSummary> novedadesSeries = [];
+    private List<GenreRow> generos = [];
+    private CancellationTokenSource? homeRequest;
+    private HomeSection[] sections = [.. ProfileExperienceStore.DefaultSections];
+
+    private string PlatformLabel => platform?.Name ?? "todas las plataformas";
+
+    private IEnumerable<int>? ProviderIds => platform is not null ? [platform.ProviderId] : null;
+
+    private static List<MediaSummary> Shuffle(List<MediaSummary> pool, int take) =>
+        pool.OrderBy(_ => Random.Shared.Next()).Take(take).ToList();
+
+    private void Reroll()
+    {
+        semana = Shuffle(semanaPool, 20);
+        paraTi = Shuffle(paraTiPool, 20);
+    }
+
+    private async Task LoadRecommendationsAsync(string lang, int pid, CancellationToken ct)
+    {
+        var pages = await Task.WhenAll(Enumerable.Range(1, 3).Select(p =>
+            Tmdb.GetListAsync("trending/all/week", $"language={lang}&page={p}", ct)));
+        ct.ThrowIfCancellationRequested();
+        semanaPool = pages.SelectMany(p => p.Results)
+            .Where(m => m.MediaType is "movie" or "tv" && m.VoteAverage >= 7)
+            .DistinctBy(m => (m.Id, m.MediaType)).ToList();
+        semana = Shuffle(semanaPool, 20);
+
+        var seeds = (await Library.GetFavoritesAsync(pid, ct)).Concat(await Library.GetWatchlistAsync(pid, ct))
+            .DistinctBy(e => (e.TmdbId, e.MediaType)).Take(5).ToList();
+        var recs = await Task.WhenAll(seeds.Select(async s =>
+        {
+            var r = await Tmdb.GetListAsync($"{s.MediaType}/{s.TmdbId}/recommendations", $"language={lang}", ct);
+            foreach (var m in r.Results) m.MediaType ??= s.MediaType;
+            return r.Results;
+        }));
+        var seen = seeds.Select(s => (s.TmdbId, s.MediaType)).ToHashSet();
+        seen.UnionWith((await Progress.GetHistoryAsync(pid, ct)).Where(item => item.Watched)
+            .Select(item => (item.TmdbId, item.MediaType)));
+        ct.ThrowIfCancellationRequested();
+        paraTiPool = recs.SelectMany(r => r)
+            .Where(m => m.VoteAverage >= 6.5 && !seen.Contains((m.Id, m.MediaType!)))
+            .DistinctBy(m => (m.Id, m.MediaType)).ToList();
+        paraTi = Shuffle(paraTiPool, 20);
+    }
+
+    protected override bool RefreshOnLibrarySync => true;
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        homeRequest?.Cancel();
+        using var pending = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        homeRequest = pending;
+        try { await LoadHomeAsync(pending.Token); }
+        finally { if (homeRequest == pending) homeRequest = null; }
+    }
+
+    private async Task LoadHomeAsync(CancellationToken ct)
+    {
+        var lang = Active.Language;
+        var region = Active.Region;
+        var pid = Profile!.Id;
+        var experience = await Experience.GetAsync(pid);
+        ct.ThrowIfCancellationRequested();
+        sections = ProfileExperienceStore.Sections(experience);
+
+        var progress = Progress.GetContinueWatchingAsync(pid, lang, ct);
+        var watchlist = LoadWatchlistAsync();
+        var recommendations = platform is null ? LoadRecommendationsAsync(lang, pid, ct) : Task.CompletedTask;
+        if (platform is not null) { semana = []; paraTi = []; }
+
+        var trending = Tmdb.GetTrendingAsync("all", lang, ct);
+        var ids = ProviderIds?.ToList();
+        var movies = Tmdb.DiscoverAsync("movie", lang, region, ids, ct: ct,
+            extraQuery: "sort_by=primary_release_date.desc&primary_release_date.lte=" + DateTime.UtcNow.ToString("yyyy-MM-dd"));
+        var series = Tmdb.DiscoverAsync("tv", lang, region, ids, ct: ct,
+            extraQuery: "sort_by=first_air_date.desc&first_air_date.lte=" + DateTime.UtcNow.ToString("yyyy-MM-dd"));
+
+        async Task<List<MediaSummary>> LoadWatchlistAsync() =>
+            await Lookup.GetSummariesAsync(await Library.GetWatchlistAsync(pid, ct), lang, 20, ct);
+
+        await Task.WhenAll(trending, movies, series);
+        ct.ThrowIfCancellationRequested();
+        tendencias = (await trending).Results.Where(r => r.MediaType is "movie" or "tv").ToList();
+        novedadesPelis = (await movies).Results.Where(HasArtwork).ToList();
+        novedadesSeries = (await series).Results.Where(HasArtwork).ToList();
+
+        var featured = platform is null ? tendencias : novedadesPelis.Concat(novedadesSeries).ToList();
+        foreach (var item in featured)
+            item.MediaType ??= novedadesSeries.Contains(item) ? "tv" : "movie";
+        featuredTitles = featured.Where(HasArtwork).DistinctBy(item => (item.MediaType, item.Id)).Take(6).ToList();
+        featuredIndex = 0;
+        await SetHeroAsync(ct);
+        Ready = true;
+        await InvokeAsync(StateHasChanged);
+
+        await Task.WhenAll(progress, watchlist, recommendations);
+        ct.ThrowIfCancellationRequested();
+        continuar = await progress;
+        miLista = await watchlist;
+        await InvokeAsync(StateHasChanged);
+        var rows = await Task.WhenAll(ProviderCatalog.MovieGenres.Select(async g =>
+        {
+            var r = await Tmdb.DiscoverAsync("movie", lang, region, ids, g.Id, ct: ct);
+            return new GenreRow(g.Id, g.Name, r.Results);
+        }));
+        ct.ThrowIfCancellationRequested();
+        generos = rows.Where(r => r.Items.Count > 0).ToList();
+
+    }
+
+    private async Task ChangeHeroAsync(int direction)
+    {
+        if (featuredTitles.Count < 2) return;
+        featuredIndex = (featuredIndex + direction + featuredTitles.Count) % featuredTitles.Count;
+        await SetHeroAsync(Cts.Token);
+    }
+
+    private async Task SetHeroAsync(CancellationToken ct)
+    {
+        var title = featuredTitles.ElementAtOrDefault(featuredIndex);
+        hero = title;
+        heroInList = false;
+        if (title is null) return;
+        var listed = await Library.IsInWatchlistAsync(Profile!.Id, title.Id, title.MediaType ?? "movie", ct);
+        if (!ct.IsCancellationRequested && hero == title) heroInList = listed;
+    }
+
+    private static bool HasArtwork(MediaSummary media) =>
+        !string.IsNullOrWhiteSpace(media.PosterPath) || !string.IsNullOrWhiteSpace(media.BackdropPath);
+
+    private async Task SelectPlatform(PlatformInfo? p)
+    {
+        platform = p;
+        await JS.InvokeVoidAsync("streamhub.setTheme", p?.Key ?? "streamhub");
+        await ReloadAsync();
+    }
+
+    private async Task HideContinueAsync(ContinueItem item)
+    {
+        await Progress.RemoveHistoryAsync(Profile!.Id,
+            new PlaybackHistoryEntry(item.Media.Id, item.MediaType, item.SeasonNumber ?? 0, item.EpisodeNumber ?? 0,
+                false, item.Percent, item.UpdatedAt, false), true, Cts.Token);
+        continuar.Remove(item);
+    }
+
+    private async Task ToggleHeroList()
+    {
+        if (hero is null) return;
+        heroInList = await WatchlistCards.ToggleAsync(Profile!.Id, hero.Id, hero.MediaType ?? "movie");
+        miLista = await Lookup.GetSummariesAsync(await Library.GetWatchlistAsync(Profile.Id), Active.Language, 20);
+    }
+}

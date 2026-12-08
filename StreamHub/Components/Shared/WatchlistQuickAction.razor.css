@@ -1,0 +1,14 @@
+﻿.quick-watchlist {
+    position: absolute; inset: .55rem .55rem auto auto; z-index: 3;
+    display: grid; place-items: center; width: 2.35rem; height: 2.35rem; border-radius: .75rem;
+    border: 1px solid #ffffff52; background: #101422df; color: white;
+    font: 600 1.45rem/1 system-ui; cursor: pointer;
+}
+.quick-watchlist:hover, .quick-watchlist:focus-visible { background: #394364; outline: 2px solid white; outline-offset: 2px; }
+.quick-watchlist--added { color: #a8f3cc; }
+.quick-viewed { right: 3.2rem; font-size: 1.12rem; }
+.quick-watchlist:disabled { opacity: .65; cursor: wait; }
+.quick-watchlist-status {
+    position: absolute; inset: 3.2rem .4rem auto; z-index: 4; padding: .35rem;
+    background: #171721; color: #fff; border-radius: .35rem; font-size: .8rem;
+}

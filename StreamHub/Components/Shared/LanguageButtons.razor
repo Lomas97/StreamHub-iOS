@@ -1,0 +1,14 @@
+<div class="idiomas" role="group" aria-label="Idioma">
+    @foreach (var (code, label) in Options)
+    {
+        <button type="button" class="btn-tv @(Current == code ? "primario" : "")" data-nav aria-pressed="@(Current == code)" @onclick="() => OnChange.InvokeAsync(code)">@label</button>
+    }
+</div>
+
+@code {
+    private static readonly (string Code, string Label)[] Options =
+        [("es-ES", "Castellano"), ("es-MX", "Latino"), ("en-US", "VOSE")];
+
+    [Parameter] public string Current { get; set; } = "es-ES";
+    [Parameter] public EventCallback<string> OnChange { get; set; }
+}

@@ -1,0 +1,24 @@
+<section class="carrusel" data-carousel aria-label="@Title">
+    <header class="carrusel-cabecera">
+        <h2>@Title @if (!string.IsNullOrEmpty(MoreHref)) { <a class="ver-mas" data-nav href="@MoreHref">Ver más &#8250;</a> }</h2>
+        <div class="carrusel-controles">
+            <button class="slider-button" type="button" data-nav data-carousel-step="-1" disabled
+                    aria-label="@($"Desplazar hacia atrás: {Title}")">
+                <span class="slider-icon slider-icon--previous" aria-hidden="true"></span>
+            </button>
+            <button class="slider-button" type="button" data-nav data-carousel-step="1" disabled
+                    aria-label="@($"Desplazar hacia delante: {Title}")">
+                <span class="slider-icon slider-icon--next" aria-hidden="true"></span>
+            </button>
+        </div>
+    </header>
+    <div class="pista" data-carousel-track role="list">
+        @ChildContent
+    </div>
+</section>
+
+@code {
+    [Parameter] public string? MoreHref { get; set; }
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

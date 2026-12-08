@@ -1,0 +1,240 @@
+@page "/explorar"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject ITmdbClient Tmdb
+@inject IProgressService Progress
+
+<PageTitle>Explorar · StreamHub</PageTitle>
+<h1>Explorar</h1>
+
+<div class="barra-filtros">
+    <label>Tipo
+        <select class="campo" data-nav value="@tipo" @onchange="e => Change(e.Value?.ToString() ?? tipo, genero)">
+            <option value="movie">Películas</option>
+            <option value="tv">Series</option>
+        </select>
+    </label>
+    <label>Categoría
+        <select class="campo" data-nav value="@genero" @onchange="e => Change(tipo, int.TryParse(e.Value?.ToString(), out var g) ? g : 0)">
+            <option value="0">Todas</option>
+            @foreach (var g in ProviderCatalog.MovieGenres) { <option value="@g.Id">@g.Name</option> }
+        </select>
+    </label>
+    <label>Segundo género
+        <select class="campo" data-nav @bind="secondGenre" @bind:after="ReloadAsync">
+            <option value="0">Cualquiera</option>
+            @foreach (var genre in ProviderCatalog.MovieGenres) { <option value="@genre.Id">@genre.Name</option> }
+        </select>
+    </label>
+    <label>País de origen
+        <select class="campo" data-nav @bind="country" @bind:after="ReloadAsync">
+            <option value="">Todos</option>
+            @foreach (var origin in Countries) { <option value="@origin.Code">@origin.Name</option> }
+        </select>
+    </label>
+    <label>Duración máxima (minutos)
+        <input type="number" class="campo" data-nav min="1" max="600" @bind="runtime" @bind:after="ReloadAsync" />
+    </label>
+    @if (tipo == "tv")
+    {
+        <label>Estado
+            <select class="campo" data-nav @bind="airing" @bind:after="ReloadAsync">
+                <option value="">Todos</option><option value="0">En emisión</option>
+                <option value="3">Terminadas</option><option value="4">Canceladas</option>
+            </select>
+        </label>
+    }
+    <label>En mi historial
+        <select class="campo" data-nav @bind="watchedFilter">
+            <option value="">Todos</option><option value="watched">Vistos</option><option value="unwatched">Pendientes</option>
+        </select>
+    </label>
+    <label>Idioma original
+        <select class="campo" data-nav @bind="originalLanguage" @bind:after="ReloadAsync">
+            <option value="">Todos</option>
+            <option value="es">Español</option><option value="en">Inglés</option>
+            <option value="ko">Coreano</option><option value="ja">Japonés</option>
+            <option value="th">Tailandés</option><option value="fr">Francés</option>
+            <option value="zh">Chino</option><option value="it">Italiano</option>
+        </select>
+    </label>
+    <label>Año desde <input type="number" min="1870" max="2100" class="campo" data-nav @bind="fromYear" @bind:after="ReloadAsync" /></label>
+    <label>Año hasta <input type="number" min="1870" max="2100" class="campo" data-nav @bind="toYear" @bind:after="ReloadAsync" /></label>
+    <label>Valoración mínima <input type="number" min="0" max="10" step=".5" class="campo" data-nav @bind="rating" @bind:after="ReloadAsync" /></label>
+    <label>Plataforma
+        <select class="campo" data-nav @bind="platformId" @bind:after="ReloadAsync">
+            <option value="0">Todas</option>
+            @foreach (var item in ProviderCatalog.All)
+            {
+                <option value="@item.ProviderId">@item.Name</option>
+            }
+        </select>
+    </label>
+    <label>Orden
+        <select class="campo" data-nav @bind="sort" @bind:after="ReloadAsync">
+            <option value="popular">Popularidad</option>
+            <option value="rating">Valoración</option>
+            <option value="new">Fecha reciente</option>
+            <option value="title">Título original</option>
+        </select>
+    </label>
+</div>
+
+@if (!Ready) { <p>Cargando…</p> }
+else if (Error is not null) { <ErrorState Message="@Error" OnRetry="ReloadAsync" /> }
+else
+{
+    @if (!Visible.Any() && loadRequest is null)
+    { <p>@(page < totalPages ? "Todavía no hay coincidencias en los títulos cargados." : "No hay títulos que coincidan con estos filtros.")</p> }
+    @if (Visible.Any()) { <button type="button" class="btn-tv" data-nav @onclick="Surprise">Sorpréndeme</button> }
+    <div class="rejilla">
+        @foreach (var m in Visible) { <MediaCard @key="m.Id" Media="m" MediaType="@tipo" /> }
+    </div>
+    @if (loadRequest is not null) { <p role="status">Cargando títulos…</p> }
+    else if (pageError is not null)
+    {
+        <ErrorState Message="@pageError" OnRetry="More" />
+    }
+    else if (page < totalPages)
+    {
+        <CatalogTail @key="(generation, page, watchedFilter)" WaitForScroll="noNewMatches" Reached="More" />
+    }
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "tipo")] public string? TipoQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "genero")] public int? GeneroQuery { get; set; }
+
+    private string tipo = "movie";
+    private int genero, secondGenre;
+    private int? runtime;
+    private string country = "", airing = "", watchedFilter = "";
+    private HashSet<int> watched = [];
+    private IEnumerable<MediaSummary> Visible => watchedFilter switch
+    {
+        "watched" => items.Where(item => watched.Contains(item.Id)),
+        "unwatched" => items.Where(item => !watched.Contains(item.Id)),
+        _ => items
+    };
+    private static readonly (string Code, string Name)[] Countries = [
+        .. ProviderCatalog.Regions, ("KR", "Corea del Sur"), ("JP", "Japón"), ("TH", "Tailandia"), ("CN", "China")
+    ];
+
+    private void Surprise()
+    {
+        var available = Visible.ToArray();
+        if (available.Length > 0)
+            Nav.NavigateTo(Href(tipo, available[Random.Shared.Next(available.Length)].Id));
+    }
+
+    private int platformId;
+    private int? fromYear, toYear;
+    private double? rating;
+    private string originalLanguage = "";
+    private string sort = "popular";
+    private CancellationTokenSource? loadRequest;
+    private int page = 1, totalPages = 1;
+    private long generation;
+    private bool noNewMatches;
+    private string? pageError;
+    private List<MediaSummary> items = [];
+
+    private (string? Type, int? Genre)? appliedQuery;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var route = (TipoQuery, GeneroQuery);
+        if (appliedQuery == route) return;
+        appliedQuery = route;
+        tipo = TipoQuery == "tv" ? "tv" : "movie";
+        genero = GeneroQuery ?? 0;
+        if (Ready) await ReloadAsync();
+    }
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        if (appliedQuery is null)
+        {
+            appliedQuery = (TipoQuery, GeneroQuery);
+            tipo = TipoQuery == "tv" ? "tv" : "movie";
+            genero = GeneroQuery ?? 0;
+        }
+        loadRequest?.Cancel();
+        using var pending = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        loadRequest = pending;
+        generation++;
+        page = totalPages = 1;
+        noNewMatches = false;
+        pageError = null;
+        items = [];
+        try { await FetchAsync(1, pending.Token); }
+        finally { if (loadRequest == pending) loadRequest = null; }
+    }
+
+    private async Task FetchAsync(int targetPage, CancellationToken ct)
+    {
+        if (fromYear is { } start && toYear is { } end && start > end)
+            throw new TmdbException("El primer año debe ser anterior o igual al último.");
+        var genres = new[] { genero, secondGenre }.Where(value => value > 0)
+            .Select(value => tipo == "tv" ? ProviderCatalog.TvGenre(value) : value).Distinct().ToArray();
+        var date = tipo == "tv" ? "first_air_date" : "primary_release_date";
+        var order = sort switch
+        {
+            "rating" => "vote_average.desc",
+            "new" => date + ".desc",
+            "title" => tipo == "tv" ? "original_name.asc" : "original_title.asc",
+            _ => "popularity.desc"
+        };
+        var filters = new List<string> { "sort_by=" + order, "include_adult=false" };
+        if (genres.Length > 0) filters.Add("with_genres=" + string.Join(",", genres));
+        if (Countries.Any(value => value.Code == country)) filters.Add("with_origin_country=" + country);
+        if (runtime is >= 1 and <= 600) filters.Add(FormattableString.Invariant($"with_runtime.lte={runtime}"));
+        if (tipo == "tv" && airing is "0" or "3" or "4") filters.Add("with_status=" + airing);
+        if (fromYear is >= 1870 and <= 2100) filters.Add($"{date}.gte={fromYear}-01-01");
+        if (toYear is >= 1870 and <= 2100) filters.Add($"{date}.lte={toYear}-12-31");
+        if (rating is > 0 and <= 10) filters.Add(FormattableString.Invariant($"vote_average.gte={rating}"));
+        if (originalLanguage.Length == 2 && originalLanguage.All(char.IsAsciiLetter))
+            filters.Add("with_original_language=" + originalLanguage);
+        if (sort == "rating") filters.Add("vote_count.gte=25");
+        var r = await Tmdb.DiscoverAsync(tipo, Active.Language, Active.Region,
+            platformId > 0 ? [platformId] : null, null, targetPage, string.Join("&", filters), ct);
+        if (targetPage == 1)
+        {
+            var history = await Progress.GetHistoryAsync(Profile!.Id, ct);
+            ct.ThrowIfCancellationRequested();
+            watched = history.Where(entry => entry.MediaType == tipo && entry.Watched)
+                .Select(entry => entry.TmdbId).ToHashSet();
+        }
+        ct.ThrowIfCancellationRequested();
+        page = targetPage;
+        totalPages = Math.Clamp(r.TotalPages, 1, 500);
+        var seen = items.Select(item => item.Id).ToHashSet();
+        items.AddRange(r.Results.Where(item => seen.Add(item.Id)));
+    }
+
+    private async Task Change(string t, int g)
+    {
+        tipo = t;
+        genero = g;
+        await ReloadAsync();
+    }
+
+    private async Task More()
+    {
+        if (loadRequest is not null || page >= totalPages || !Ready || Cts.IsCancellationRequested) return;
+        pageError = null;
+        var visibleCount = Visible.Count();
+        using var pending = CancellationTokenSource.CreateLinkedTokenSource(Cts.Token);
+        loadRequest = pending;
+        try
+        {
+            // Sparse history filters must not trigger the entire catalog from one scroll position.
+            for (var attempt = 0; attempt < 3 && page < totalPages && Visible.Count() == visibleCount; attempt++)
+                await FetchAsync(page + 1, pending.Token);
+            noNewMatches = Visible.Count() == visibleCount;
+        }
+        catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
+        catch (TmdbException ex) when (!pending.IsCancellationRequested) { pageError = ex.Message; }
+        finally { if (loadRequest == pending) loadRequest = null; }
+    }
+}

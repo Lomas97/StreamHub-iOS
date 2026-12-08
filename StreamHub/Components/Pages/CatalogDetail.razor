@@ -1,0 +1,81 @@
+﻿@page "/persona/{Id:int}"
+@page "/coleccion/{Id:int}"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject ITmdbClient Tmdb
+@inject IProgressService Progress
+
+<PageTitle>@(title ?? "Catálogo") · StreamHub</PageTitle>
+@if (!Ready) { <CatalogSkeleton /> }
+else if (Error is not null) { <ErrorState Message="@Error" OnRetry="ReloadAsync" /> }
+else if (title is null) { <p>No se encontró esta ficha.</p> }
+else
+{
+    <header class="catalog-detail-heading">
+        @if (!string.IsNullOrEmpty(image)) { <img src="@image" alt="" /> }
+        <div><h1>@title</h1><p>@description</p></div>
+    </header>
+    <h2>@(person ? "Filmografía" : "Películas en orden de estreno")</h2>
+    @if (items.Count == 0) { <p>No hay títulos asociados a esta ficha.</p> }
+    <div class="rejilla">
+        @foreach (var item in items.Take(limit))
+        {
+            <MediaCard Media="item" MediaType="@(person ? item.MediaType : "movie")"
+                       Subtitle="@(watched.Contains(item.Id) ? "Vista" : null)" />
+        }
+    </div>
+    @if (items.Count > limit)
+    {
+        <CatalogTail @key="limit" Reached="() => limit += 30" />
+    }
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+    private string? title, description, image;
+    private bool person;
+    private List<MediaSummary> items = [];
+    private HashSet<int> watched = [];
+    private int limit = 30;
+    private (bool Person, int Id)? loaded;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Ready && loaded != (IsPersonRoute(), Id))
+            await ReloadAsync();
+    }
+
+    private bool IsPersonRoute() => Nav.ToBaseRelativePath(Nav.Uri).StartsWith("persona/", StringComparison.Ordinal);
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        person = IsPersonRoute();
+        loaded = (person, Id);
+        title = description = image = null;
+        items = [];
+        watched = [];
+        limit = 30;
+        if (person)
+        {
+            var result = await Tmdb.GetPersonAsync(Id, Active.Language, ct);
+            if (result is null) return;
+            title = result.DisplayTitle;
+            description = result.Biography;
+            image = await Tmdb.GetImageUrlAsync(result.ProfilePath, "w185", ct);
+            if (result.Filmography is { } credits)
+                items = credits.Cast.Concat(credits.Crew).Where(item => item.MediaType is "tv" or "movie")
+                    .DistinctBy(item => (item.MediaType, item.Id)).OrderByDescending(item => item.DisplayDate).ToList();
+        }
+        else
+        {
+            var result = await Tmdb.GetCollectionAsync(Id, Active.Language, ct);
+            if (result is null) return;
+            title = result.DisplayTitle;
+            description = result.Overview;
+            image = await Tmdb.GetImageUrlAsync(result.PosterPath, "w342", ct);
+            items = result.Parts.OrderBy(item => item.DisplayDate ?? "9999").ToList();
+            watched = (await Progress.GetHistoryAsync(Profile!.Id, ct)).Where(item => item.MediaType == "movie" && item.Watched)
+                .Select(item => item.TmdbId).ToHashSet();
+        }
+    }
+}

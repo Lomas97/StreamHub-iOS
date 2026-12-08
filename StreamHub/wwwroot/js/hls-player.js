@@ -59,6 +59,15 @@
                 return;
             }
             const engine = state.engine = new Hls();
+            const reportAudio = () => video.dispatchEvent(new CustomEvent('streamhub:hls-audio', {
+                bubbles: true,
+                detail: {
+                    selected: engine.audioTrack,
+                    tracks: engine.audioTracks.map(track => ({ label: track.name, language: track.lang }))
+                }
+            }));
+            engine.on(Hls.Events.AUDIO_TRACKS_UPDATED, reportAudio);
+            engine.on(Hls.Events.AUDIO_TRACK_SWITCHED, reportAudio);
             engine.on(Hls.Events.MANIFEST_PARSED, () => {
                 if (report) report('Manifiesto HLS reconocido. Pulsa Play.');
                 video.dispatchEvent(new CustomEvent('streamhub:hls-levels', {
@@ -94,6 +103,13 @@
         const index = event.detail;
         if (engine && Number.isInteger(index) && index >= -1 && index < engine.levels.length)
             engine.nextLevel = index;
+    });
+
+    document.addEventListener('streamhub:hls-select-audio', event => {
+        const engine = sessions.get(event.target)?.engine;
+        const index = event.detail;
+        if (engine && Number.isInteger(index) && index >= 0 && index < engine.audioTracks.length)
+            engine.audioTrack = index;
     });
 
     function autoAttach(video) {

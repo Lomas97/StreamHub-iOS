@@ -9,7 +9,8 @@ namespace StreamHub.Services;
 
 public class TmdbException(string message, Exception? inner = null) : Exception(message, inner);
 
-public class TmdbClient(HttpClient http, IMemoryCache cache, IOptions<TmdbOptions> options, ILogger<TmdbClient> logger, TmdbRequests requests) : ITmdbClient
+public class TmdbClient(HttpClient http, IMemoryCache cache, IOptions<TmdbOptions> options, ILogger<TmdbClient> logger,
+    TmdbRequests requests, RemoteConfiguration? remote = null) : ITmdbClient
 {
     private readonly TmdbOptions _opt = options.Value;
 
@@ -164,18 +165,38 @@ public class TmdbClient(HttpClient http, IMemoryCache cache, IOptions<TmdbOption
 
     private async Task<T?> GetAsync<T>(string url, CancellationToken ct) where T : class
     {
+        var policy = remote?.For("tmdb");
+        if (policy is not null && !remote!.IsAvailable(policy, enabledByDefault: true, userEnabled: null))
+            throw new TmdbException(string.IsNullOrWhiteSpace(policy.Message) ? "El catálogo de TMDB no está disponible en este momento." : policy.Message);
+        using var limit = policy is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (policy is not null) limit!.CancelAfter(TimeSpan.FromSeconds(policy.TimeoutSeconds));
+        var requestToken = limit?.Token ?? ct;
         try
         {
-            using var response = await http.GetAsync(url, ct);
+            Uri? destination = null;
+            if (policy?.Endpoint is { } endpoint)
+            {
+                var approvedBase = new Uri(endpoint);
+                if (Uri.TryCreate(url, UriKind.Absolute, out _) || !Uri.TryCreate(approvedBase, url, out destination) ||
+                    !approvedBase.IsBaseOf(destination) || destination.UserInfo.Length != 0 || destination.Fragment.Length != 0)
+                    throw new TmdbException("La ruta solicitada queda fuera del endpoint de TMDB permitido.");
+            }
+            using var response = destination is null
+                ? await http.GetAsync(url, requestToken)
+                : await http.GetAsync(destination, requestToken);
             if (response.StatusCode == HttpStatusCode.NotFound) return null;
             if (response.StatusCode == HttpStatusCode.Unauthorized)
                 throw new TmdbException("TMDB rechaza el token (401). Usa el 'Token de acceso de lectura a la API' (el largo, eyJ...) en streamhub.settings.json y reinicia la app.");
             response.EnsureSuccessStatusCode();
-            return await response.Content.ReadFromJsonAsync<T>(ct);
+            return await response.Content.ReadFromJsonAsync<T>(requestToken);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
+        }
+        catch (OperationCanceledException ex) when (limit?.IsCancellationRequested == true)
+        {
+            throw new TmdbException("TMDB superó el tiempo de respuesta configurado.", ex);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {

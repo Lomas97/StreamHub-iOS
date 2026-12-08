@@ -47,18 +47,19 @@
         player.lastSent = now;
         player.finished = ended;
         const session = player.session;
+        function retryCompletion() {
+            if (!ended || !retry || !media.isConnected || player.session !== session) return;
+            setTimeout(() => {
+                if (!media.isConnected || stateFor(media)?.session !== session) return;
+                player.finished = false;
+                report(media, time, duration, true, true, false, rate, false);
+            }, 1200);
+        }
         void player.callback.invokeMethodAsync('SavePlaybackProgressAsync', session, player.progress, ended, Number.isFinite(time) ? time : null,
             Number.isFinite(duration) ? duration : null, player.effective)
             .then(saved => {
-                if (saved !== false || !ended || player.session !== session) return;
-                player.finished = false;
-                if (retry && media.isConnected)
-                    setTimeout(() => {
-                        if (media.isConnected && stateFor(media)?.session === session)
-                            report(media, time, duration, true, true, false, rate, false);
-                    }, 1200);
-            })
-            .catch(() => { /* The Blazor circuit may have closed. */ });
+                if (saved === false) retryCompletion();
+            }, retryCompletion);
     }
 
     function syncVidRift(frame, data, origin) {

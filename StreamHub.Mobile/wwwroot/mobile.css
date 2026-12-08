@@ -1,4 +1,4 @@
-﻿:root {
+:root {
     color-scheme: dark;
     --m-ink: #f1f3ef;
     --m-dim: #9ca9a5;
@@ -40,6 +40,7 @@ img { display: block; max-width: 100%; }
 .m-tabbar .m-icon { width: 22px; height: 22px; }
 [data-keyboard-open] .m-tabbar { visibility: hidden; }
 [data-keyboard-open] .m-main { padding-bottom: 24px; }
+
 
 .m-hero { isolation: isolate; overflow: hidden; position: relative; display: flex; align-items: end; min-height: clamp(320px,59vh,620px); margin-top: -64px; }
 .m-feature { min-height: clamp(370px,67vh,680px); }
@@ -216,4 +217,3 @@ select.m-input { appearance: auto; -webkit-appearance: auto; }
 @keyframes m-sheet { from { transform: translateY(35px); opacity: .8; } to { transform: none; opacity: 1; } }
 @keyframes m-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 [hidden] { display: none !important; }
-

@@ -1,0 +1,92 @@
+@page "/ajustes/experiencia"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject ProfileExperienceStore Store
+@inject IJSRuntime JS
+
+<PageTitle>Experiencia · StreamHub</PageTitle>
+<h1>Experiencia de mi perfil</h1>
+@if (!Ready) { <CatalogSkeleton /> }
+else if (Error is not null) { <ErrorState Message="@Error" OnRetry="ReloadAsync" /> }
+else
+{
+    <div class="barra-filtros">
+        <label>Audio preferido
+            <select class="campo" data-nav @bind="audio">
+                <option value="">Automático</option><option value="en-US">Idioma original</option>
+                <option value="es-ES">Castellano</option><option value="es-MX">Latino</option>
+            </select>
+        </label>
+        <label>Subtítulos preferidos
+            <select class="campo" data-nav @bind="subtitles">
+                <option value="">Automático</option><option value="es">Español</option><option value="en">Inglés</option>
+                <option value="off">Desactivados</option>
+            </select>
+        </label>
+        <label class="check"><input type="checkbox" data-nav @bind="television" /> Modo televisión</label>
+        <label>Reproducir siguiente episodio
+            <select class="campo" data-nav @bind="autoNextSeconds">
+                <option value="0">Desactivado</option><option value="5">En 5 segundos</option>
+                <option value="10">En 10 segundos</option><option value="20">En 20 segundos</option>
+            </select>
+        </label>
+    </div>
+    <h2>Página de inicio</h2>
+    <ol class="history-list">
+        @for (var index = 0; index < sections.Count; index++)
+        {
+            var i = index;
+            var section = sections[i];
+            <li class="history-entry" @key="section.Id">
+                <label><input type="checkbox" checked="@section.Visible" @onchange="args => SetVisibility(i, args.Value is true)" />
+                    @section.Label</label>
+                <div class="acciones">
+                    <button class="btn-tv sutil" type="button" data-nav disabled="@(i == 0)" @onclick="() => Move(i, -1)">Subir</button>
+                    <button class="btn-tv sutil" type="button" data-nav disabled="@(i == sections.Count - 1)" @onclick="() => Move(i, 1)">Bajar</button>
+                </div>
+            </li>
+        }
+    </ol>
+    <button class="btn-tv primario" type="button" data-nav @onclick="SaveAsync">Guardar preferencias</button>
+    @if (saved) { <p role="status">Preferencias guardadas.</p> }
+}
+
+@code {
+    private List<HomeSection> sections = [];
+    private string audio = "", subtitles = "";
+    private bool television, saved;
+    private bool skipSegments = true;
+    private int autoNextSeconds = 5;
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        var value = await Store.GetAsync(Profile!.Id);
+        audio = value.Audio ?? "";
+        subtitles = value.Subtitles ?? "";
+        television = value.Television;
+        skipSegments = value.SkipSegments;
+        autoNextSeconds = value.AutoNextSeconds ?? 5;
+        sections = ProfileExperienceStore.Sections(value).ToList();
+    }
+
+    private void SetVisibility(int index, bool visible)
+    {
+        sections[index] = sections[index] with { Visible = visible };
+        saved = false;
+    }
+
+    private void Move(int index, int direction)
+    {
+        var target = index + direction;
+        if (target < 0 || target >= sections.Count) return;
+        (sections[index], sections[target]) = (sections[target], sections[index]);
+        saved = false;
+    }
+
+    private async Task SaveAsync()
+    {
+        await Store.SaveAsync(Profile!.Id, new(audio, subtitles, television, [.. sections], skipSegments, autoNextSeconds));
+        await JS.InvokeVoidAsync("streamhub.setTvMode", television);
+        saved = true;
+    }
+}

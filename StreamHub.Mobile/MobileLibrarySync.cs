@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using StreamHub.Services;
@@ -8,9 +7,22 @@ namespace StreamHub.Mobile;
 
 internal sealed class MobileLibrarySync(HttpClient http, LocalState local, IDeviceSecrets secrets)
 {
+    internal sealed record Result(string Message, bool Succeeded = false, string? Address = null);
+
+    private readonly Func<string, TimeSpan, HttpClient> createTransport = LibrarySyncTransport.Create;
+
+    internal MobileLibrarySync(HttpClient http, LocalState local, IDeviceSecrets secrets,
+        Func<string, TimeSpan, HttpClient> createTransport) : this(http, local, secrets)
+    {
+        this.createTransport = createTransport;
+    }
+
     private readonly SemaphoreSlim gate = new(1);
+    private static readonly JsonSerializerOptions Json = JsonSerializerOptions.Web;
     private sealed record Link(Uri Address, string Profile, string Token, string? Fingerprint = null);
-    private sealed record Capture(LocalTitle[] Titles, LocalPlayback[] History, LibrarySyncSnapshot? Baseline);
+    private sealed record Capture(LocalTitle[] Titles, LocalTitle[] Favorites, SyncCollection[] Collections,
+        LocalPlayback[] History, LocalProfile? Profile, LibrarySyncSnapshot? Baseline, LocalSyncName? SyncName,
+        LocalExperience? Experience, SyncPlaybackSession[] Sessions, SyncSeriesFollow[] SeriesFollows);
     private static string Key(int profile) => $"StreamHub:Sync:{profile}";
 
     public async Task<string?> AddressAsync(int profile) => (await ReadLinkAsync(profile))?.Address.AbsoluteUri;
@@ -29,9 +41,18 @@ internal sealed class MobileLibrarySync(HttpClient http, LocalState local, IDevi
         try
         {
             var previous = await ReadLinkAsync(profile);
-            if (previous?.Profile != id)
-                await local.ChangeAsync(data => data.SyncBaseline.Remove(profile));
-            await secrets.WriteAsync(Key(profile), JsonSerializer.Serialize(new Link(code.Address, id, token, code.Fingerprint)));
+            await FinishLinkChangeAsync(profile, previous);
+            var changedHost = previous?.Profile != id ||
+                !string.Equals(previous.Fingerprint, code.Fingerprint, StringComparison.OrdinalIgnoreCase);
+            var next = new Link(code.Address, id, token, code.Fingerprint);
+            if (changedHost)
+            {
+                if (!await local.ApplySyncAsync(profile, data =>
+                        data.PendingSyncTargets[profile] = new(id, code.Fingerprint)))
+                    throw new InvalidOperationException("El perfil no está disponible para vincularse.");
+            }
+            await secrets.WriteAsync(Key(profile), JsonSerializer.Serialize(next));
+            if (changedHost) await FinishLinkChangeAsync(profile, next);
         }
         finally { gate.Release(); }
     }
@@ -41,93 +62,181 @@ internal sealed class MobileLibrarySync(HttpClient http, LocalState local, IDevi
         await gate.WaitAsync();
         try
         {
+            await FinishLinkChangeAsync(profile, await ReadLinkAsync(profile));
+            await local.ApplySyncAsync(profile, data => data.PendingSyncTargets[profile] = null);
             await secrets.WriteAsync(Key(profile), "");
-            await local.ChangeAsync(data => data.SyncBaseline.Remove(profile));
+            await FinishLinkChangeAsync(profile, null);
         }
         finally { gate.Release(); }
     }
 
-    public async Task<string?> SyncAsync(int profile, CancellationToken ct)
+    private static void ClearBaseline(LocalData data, int profile)
+    {
+        data.SyncBaseline.Remove(profile);
+        data.SyncNames.Remove(profile);
+    }
+
+    private async Task FinishLinkChangeAsync(int profile, Link? stored, CancellationToken ct = default)
+    {
+        if (!await local.ReadAsync(data => data.PendingSyncTargets.ContainsKey(profile), ct)) return;
+        await local.ApplySyncAsync(profile, data =>
+        {
+            if (!data.PendingSyncTargets.Remove(profile, out var pending)) return;
+            if (pending is null ? stored is null : stored?.Profile == pending.Profile &&
+                string.Equals(stored.Fingerprint, pending.Fingerprint, StringComparison.OrdinalIgnoreCase))
+                ClearBaseline(data, profile);
+        }, ct);
+    }
+
+    public async Task<Result?> SyncAsync(int profile, CancellationToken ct)
     {
         if (!await gate.WaitAsync(0, ct)) return null;
+        string? address = null;
         try
         {
-            if (await ReadLinkAsync(profile) is not { } link) return null;
-            if (link.Fingerprint is null || LanPairingCode.Origin(link.Address.AbsoluteUri) is null)
-                return "Vuelve a vincular este perfil con el QR Wi-Fi del PC principal.";
+            var link = await ReadLinkAsync(profile);
+            await FinishLinkChangeAsync(profile, link, ct);
+            if (link is null) return null;
+            address = link.Address?.AbsoluteUri;
+            if (address is null || link.Fingerprint is null || LanPairingCode.Origin(address) is null)
+                return new("Vuelve a vincular este perfil con el QR Wi-Fi del PC principal.", Address: address);
             // Only this private origin uses the certificate fingerprint read from the PC's QR.
-            using var transport = new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false, UseCookies = false, UseProxy = false,
-                SslOptions = new() { RemoteCertificateValidationCallback = (_, cert, _, _) => LanPairingCode.Matches(cert, link.Fingerprint) }
-            };
-            using var pinned = new HttpClient(transport, disposeHandler: false) { Timeout = http.Timeout };
+            using var pinned = createTransport(link.Fingerprint, http.Timeout);
             var send = await local.ReadAsync(data => Read(data, profile), ct);
-            var titles = send.Titles.ToDictionary(ToKey);
-            var progress = send.History.Select(ToPosition).ToDictionary(row => row.Key);
-            var beforeList = send.Baseline?.List.ToHashSet() ?? [];
-            var beforeProgress = send.Baseline?.Progress.ToDictionary(row => row.Key) ?? [];
-            var request = new LibrarySyncRequest(
-                [.. titles.Keys.Union(beforeList).Where(key => titles.ContainsKey(key) != beforeList.Contains(key))
-                    .Select(key => new SyncListChange(key, titles.ContainsKey(key)))],
-                [.. progress.Keys.Union(beforeProgress.Keys).Where(key =>
-                        !LibrarySyncRules.SamePosition(progress.GetValueOrDefault(key), beforeProgress.GetValueOrDefault(key)))
-                    .Select(key => new SyncProgressChange(key.Title, key.Season, key.Episode, beforeProgress.GetValueOrDefault(key), progress.GetValueOrDefault(key)))]);
-            using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(link.Address, $"api/library-sync/{link.Profile}"));
-            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", link.Token);
-            message.Content = JsonContent.Create(request);
-            using var response = await pinned.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (response.StatusCode == HttpStatusCode.Unauthorized) return "El PC rechazó el código de vinculación.";
-            if (response.StatusCode == HttpStatusCode.Forbidden) return "El PC no autorizó esta conexión.";
-            if (!response.IsSuccessStatusCode) return $"El PC respondió HTTP {(int)response.StatusCode}. Se conservaron tus cambios.";
+            if (send.Profile is null) return null;
+            var outgoing = Snapshot(send, link.Profile);
+            if (send.Baseline?.ProfileDetails is { } remote && outgoing.ProfileDetails is { } details &&
+                send.SyncName?.LocalName == details.Name)
+                outgoing = outgoing with { ProfileDetails = details with { Name = remote.Name } };
+            var request = LibrarySyncRules.LimitSessionExchange(LibrarySyncRules.Changes(send.Baseline, outgoing), send.Baseline);
+            using var message = LibrarySyncTransport.Request(link.Address!, link.Profile, link.Token, request);
+            using var response = await pinned.SendAsync(message, ct);
+            if (response.StatusCode == HttpStatusCode.Unauthorized) return new("El PC rechazó el código de vinculación.", Address: address);
+            if (response.StatusCode == HttpStatusCode.Forbidden) return new("El PC no autorizó esta conexión.", Address: address);
+            if (!response.IsSuccessStatusCode) return new($"El PC respondió HTTP {(int)response.StatusCode}. Se conservaron tus cambios.", Address: address);
             var received = await response.Content.ReadFromJsonAsync<LibrarySyncSnapshot>(cancellationToken: ct);
-            if (received?.Profile != link.Profile) return "El servidor respondió para otro perfil.";
-            await local.ChangeAsync(data => Merge(data, profile, send, received));
-            return "Biblioteca sincronizada.";
+            if (!LibrarySyncTransport.ValidSnapshot(received, link.Profile) ||
+                LibrarySyncRules.RestoreConfirmedAvatar(received!, outgoing.Avatar) is not { } confirmed)
+                return new("El servidor devolvió una biblioteca inválida.", Address: address);
+            try
+            {
+                if (!await local.ApplySyncAsync(profile, data => Merge(data, profile, send, request, confirmed), ct))
+                    return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return new("No se pudo guardar la biblioteca sincronizada en este dispositivo. Tus cambios siguen pendientes.", Address: address);
+            }
+            return new("Biblioteca sincronizada.", Succeeded: true, Address: address);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or IOException or InvalidOperationException)
-        { return "Sin conexión con el PC o respuesta inválida. Tus cambios siguen en el iPhone."; }
+        { return new("Sin conexión con el PC o respuesta inválida. Tus cambios siguen en este dispositivo.", Address: address); }
         finally { gate.Release(); }
     }
 
     private static Capture Read(LocalData data, int profile) => new(
         data.Lists.GetValueOrDefault(profile)?.ToArray() ?? [],
-        data.History.GetValueOrDefault(profile)?.ToArray() ?? [], data.SyncBaseline.GetValueOrDefault(profile));
+        data.Favorites.GetValueOrDefault(profile)?.ToArray() ?? [],
+        [.. (data.Collections.GetValueOrDefault(profile) ?? []).Select(list =>
+            new SyncCollection(list.SyncId!, list.Name, list.Description ?? "", [.. list.Items.Select(ToKey)]))],
+        data.History.GetValueOrDefault(profile)?.ToArray() ?? [],
+        data.Profiles.Find(item => item.Id == profile), data.SyncBaseline.GetValueOrDefault(profile),
+        data.SyncNames.GetValueOrDefault(profile), ReadExperience(data, profile),
+        [.. (data.PlaybackSessions.GetValueOrDefault(profile)?.Values.AsEnumerable() ?? []).Where(item => item.Valid)],
+        [.. (data.SeriesFollows.GetValueOrDefault(profile) ?? []).Select(item => new SyncSeriesFollow(item.Key, item.Value))]);
 
-    private static void Merge(LocalData data, int profile, Capture sent, LibrarySyncSnapshot received)
+    private static void Merge(LocalData data, int profile, Capture sent, LibrarySyncRequest request, LibrarySyncSnapshot received)
     {
+        received = LibrarySyncRules.ConfirmSessionPage(received, sent.Baseline);
         var now = Read(data, profile);
-        var currentList = now.Titles.ToDictionary(ToKey);
-        var sentList = sent.Titles.Select(ToKey).ToHashSet();
-        var nextList = received.List.ToHashSet();
-        foreach (var key in currentList.Keys.Union(sentList).Where(key => currentList.ContainsKey(key) != sentList.Contains(key)))
-            if (currentList.ContainsKey(key)) nextList.Add(key); else nextList.Remove(key);
-        var names = now.History.Select(item => item.Title).Concat(now.Titles).DistinctBy(ToKey).ToDictionary(ToKey);
+        var merged = LibrarySyncRules.Rebase(Snapshot(sent, received.Profile), Snapshot(now, received.Profile), received);
+        var names = now.History.Select(item => item.Title).Concat(now.Titles).Concat(now.Favorites)
+            .Concat((data.Collections.GetValueOrDefault(profile) ?? []).SelectMany(list => list.Items)).DistinctBy(ToKey).ToDictionary(ToKey);
         LocalTitle Name(SyncTitle title) => names.GetValueOrDefault(title) ??
             new(title.Type, title.TmdbId, $"{(title.Type == "tv" ? "Serie" : "Película")} #{title.TmdbId}", null);
-        data.Lists[profile] = [.. nextList.Select(Name)];
-        var sentProgress = sent.History.Select(ToPosition).ToDictionary(item => item.Key);
-        var currentProgress = now.History.Select(ToPosition).ToDictionary(item => item.Key);
-        var nextProgress = received.Progress.ToDictionary(item => item.Key);
-        foreach (var key in currentProgress.Keys.Union(sentProgress.Keys))
-        {
-            var before = sentProgress.GetValueOrDefault(key);
-            var after = currentProgress.GetValueOrDefault(key);
-            var merged = LibrarySyncRules.Resolve(nextProgress.GetValueOrDefault(key), before, after);
-            if (merged is null) nextProgress.Remove(key); else nextProgress[key] = merged;
-        }
-        data.History[profile] = [.. nextProgress.Values.Where(row => row.Watched || row.Percent > 0)
+        data.Lists[profile] = [.. merged.List.Select(Name)];
+        if (merged.Favorites is { } favorites)
+            data.Favorites[profile] = [.. now.Favorites.Where(title => !ToKey(title).Valid), .. favorites.Select(Name)];
+        if (merged.Collections is { } collections)
+            data.Collections[profile] = [.. collections.Select(list =>
+                new LocalCollection(list.Name, list.Description, [.. list.Items.Select(Name)], list.Id))];
+        data.History[profile] = [.. merged.Progress
             .OrderByDescending(row => row.UpdatedAt).Select(row => new LocalPlayback(Name(row.Title),
                 row.Title.Type == "tv" ? row.Season : null, row.Title.Type == "tv" ? row.Episode : null,
-                row.Seconds ?? 0, row.Watched ? 100 : row.Percent, row.UpdatedAt, row.Duration, row.Hidden))];
-        data.SyncBaseline[profile] = received with { Progress = [.. received.Progress.Where(row => row.Watched || row.Percent > 0)] };
+                row.Seconds ?? 0, row.Watched ? 100 : row.Percent, row.UpdatedAt, row.Duration, row.Hidden, row.ResetAt))];
+        data.SyncBaseline[profile] = received;
+        if (merged.SeriesFollows is { } follows)
+            data.SeriesFollows[profile] = follows.ToDictionary(item => item.TmdbId, item => item.Following);
+        if (merged.Sessions is { } sessions)
+            data.PlaybackSessions[profile] = sessions.ToDictionary(item => item.Id);
+        if (merged.Experience is { } experience)
+        {
+            data.Experience[profile] = (now.Experience ?? new()) with
+            {
+                Audio = experience.Audio, Subtitles = experience.Subtitles, SkipSegments = experience.SkipSegments,
+                AutoNextSeconds = experience.AutoNextSeconds,
+                Sections = [.. experience.Sections.Select(section => JsonSerializer.SerializeToElement(section, Json))]
+            };
+        }
         var i = data.Profiles.FindIndex(item => item.Id == profile);
-        if (i >= 0 && PlaybackLanguage.IsPreference(received.PreferredLanguage))
-            data.Profiles[i] = data.Profiles[i] with { PreferredPlaybackLanguage = received.PreferredLanguage };
+        if (i >= 0)
+        {
+            var updated = data.Profiles[i] with { PreferredPlaybackLanguage = merged.PreferredLanguage };
+            if (merged.ProfileDetails is { } details)
+            {
+                var name = details.Name;
+                if (received.ProfileDetails is { } confirmed)
+                {
+                    var rejected = request.ProfileDetails is { } change &&
+                        change.Before.Name != change.After.Name && change.After.Name != confirmed.Name;
+                    var keep = rejected || (now.SyncName is { KeepLocalName: true } previous &&
+                        previous.LocalName == updated.Name && now.Baseline?.ProfileDetails?.Name == confirmed.Name);
+                    if (keep || data.Profiles.Any(other => other.Id != profile && other.Name == name))
+                        name = updated.Name;
+                    if (name != confirmed.Name)
+                        data.SyncNames[profile] = new(name, keep);
+                    else
+                        data.SyncNames.Remove(profile);
+                }
+                updated = updated with { Name = name, Language = details.Language, Region = details.Region };
+            }
+            if (now.Profile is { } currentProfile && new SyncAvatar(currentProfile.Avatar).Valid &&
+                merged.Avatar is { } avatar)
+                updated = updated with { Avatar = avatar.Photo };
+            data.Profiles[i] = updated;
+        }
     }
 
     private static SyncTitle ToKey(LocalTitle title) => new(title.Type, title.Id);
+    private static LibrarySyncSnapshot Snapshot(Capture capture, string profile)
+    {
+        var details = capture.Profile is { } local ? new SyncProfileDetails(local.Name, local.Language, local.Region) : null;
+        var avatar = new SyncAvatar(capture.Profile?.Avatar);
+        return new(profile, [.. capture.Titles.Select(ToKey)], [.. capture.History.Select(ToPosition)],
+            capture.Profile?.PreferredPlaybackLanguage, [.. capture.Favorites.Where(title => ToKey(title).Valid).Select(ToKey)],
+            capture.Collections, SupportsPlaybackLanguageChanges: true, ProfileDetails: details is { Valid: true } ? details : null,
+            Avatar: avatar.Valid ? avatar : null, Experience: ExperienceForSync(capture.Experience), Sessions: capture.Sessions,
+            SeriesFollows: capture.SeriesFollows);
+    }
+
+    private static LocalExperience? ReadExperience(LocalData data, int profile)
+    {
+        var stored = data.Experience.GetValueOrDefault(profile);
+        return stored?.AutoNextSeconds is null && data.AutoNext.TryGetValue(profile, out var enabled)
+            ? (stored ?? new()) with { AutoNextSeconds = enabled ? 5 : 0 }
+            : stored;
+    }
+
+    private static SyncExperience? ExperienceForSync(LocalExperience? local)
+    {
+        if (local is null) return null;
+        var experience = new SyncExperience(PlaybackLanguage.IsPreference(local.Audio) ? local.Audio : null,
+            local.Subtitles is "off" or "es" or "en" or "fr" or "pt" ? local.Subtitles : null,
+            local.SkipSegments, HomeSectionOrder.Read(local.Sections), local.AutoNextSeconds);
+        return experience.Valid ? experience : null;
+    }
     private static SyncPosition ToPosition(LocalPlayback row) => new(ToKey(row.Title),
         row.Season ?? 0, row.Episode ?? 0, row.Percent >= 100, row.Percent, row.Seconds == 0 ? null : row.Seconds,
-        row.DurationSeconds, row.HiddenFromContinue, row.Date);
+        row.DurationSeconds, row.HiddenFromContinue, row.Date, row.LastReset);
 }

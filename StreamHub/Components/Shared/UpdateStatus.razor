@@ -1,0 +1,220 @@
+@namespace StreamHub.Components.Shared
+@implements IDisposable
+@inject RemoteConfiguration Remote
+@inject NavigationManager Nav
+
+<p>Versión instalada <strong>@Remote.InstalledVersion</strong></p>
+<p>Última comprobación @(Remote.LastCheck?.ToLocalTime().ToString("g") ?? "pendiente")</p>
+@if (!Remote.HasServiceManifestSource)
+{
+    <p>Este paquete usa la configuración local de servicios.</p>
+}
+else if (Remote.Current.Revision > 0)
+{
+    <p>Revisión de la configuración @Remote.Current.Revision</p>
+}
+else
+{
+    <p>Se está usando el respaldo local de servicios mientras se valida su configuración remota.</p>
+}
+@if (CheckMessage(Remote.LastServiceOutcome, web: false) is { } serviceMessage)
+{
+    <p role="status">@serviceMessage</p>
+}
+@if (CheckMessage(Remote.LastWebOutcome, web: true) is { } webMessage)
+{
+    <p role="status">@webMessage</p>
+}
+@if (Remote.AvailableUpdate is { } update)
+{
+    <p><strong>Nueva actualización disponible</strong> · @update.Version@if (Remote.Platform != "web") { <text> · @((update.Bytes / 1048576d).ToString("N1")) MiB</text> }</p>
+    <details>
+        <summary data-nav>Novedades e instalación</summary>
+        <p>@update.Notes</p>
+        @if (!string.IsNullOrWhiteSpace(update.Instructions))
+        {
+            <p>@update.Instructions</p>
+        }
+        @if (Remote.Platform != "web")
+        {
+            <p>SHA-256 del archivo <code style="overflow-wrap: anywhere">@update.Sha256</code></p>
+        }
+    </details>
+    @if (Remote.Platform == "web")
+    {
+        <p>La versión web se actualiza en el servidor. Recarga esta página cuando el despliegue esté disponible.</p>
+        <a class="@ButtonClass" data-nav data-enhance-nav="false" href="@Nav.Uri">Recargar StreamHub</a>
+    }
+    else if (OpenDownload is null)
+    {
+        <a class="@ButtonClass" data-nav data-streamhub-update target="_blank" rel="noopener noreferrer"
+           href="@update.Download?.AbsoluteUri">Abrir en Google Drive</a>
+    }
+    else
+    {
+        <button type="button" class="@ButtonClass" data-nav
+                @onclick="() => OpenDriveAsync(update.Download)">Abrir en Google Drive</button>
+    }
+    @if (downloadError is not null) { <p role="status">@downloadError</p> }
+    @if (update.Edition == "personal" && Remote.Platform != "web")
+    {
+        <p>En Google Drive, abre el archivo con la cuenta propietaria del paquete Personal.</p>
+    }
+    @if (Remote.Platform == "windows")
+    {
+        <button type="button" class="@ButtonClass windows-update-action" data-nav data-streamhub-install>
+            Instalar archivo descargado
+        </button>
+    }
+    @if (InstallPackage is not null)
+    {
+        <p>Descarga el APK de Drive y selecciónalo para verificarlo e instalarlo.</p>
+        <button type="button" class="@ButtonClass" data-nav disabled="@installing"
+                @onclick="() => InstallAsync(update)">Instalar APK descargado</button>
+        @if (installing) { <p role="status">Comprobando el APK…</p> }
+        else if (installResult is not null) { <p role="status">@installResult</p> }
+    }
+}
+else if (Remote.UpdateCatalogRevision > 0)
+{
+    <p>El catálogo validado no ofrece una versión posterior para este dispositivo.</p>
+}
+else if (Remote.Configured)
+{
+    <p>Aún no se ha podido comprobar si hay una actualización para este dispositivo.</p>
+}
+@if (Remote.Current.Services is { Length: > 0 } services)
+{
+    <details>
+        <summary data-nav>Estado de los servicios</summary>
+        <ul>
+            @foreach (var service in services.Where(item => item.Platforms.Contains(Remote.Platform)))
+            {
+                <li><strong>@ServiceName(service.Id)</strong> · @Status(service) @service.Message</li>
+            }
+        </ul>
+    </details>
+}
+<div class="@ActionsClass">
+    <button type="button" class="@ButtonClass" data-nav disabled="@(!Remote.Configured || checking)"
+            @onclick="CheckAsync">Buscar actualizaciones</button>
+    <button type="button" class="@ButtonClass" data-nav disabled="@(!Remote.Configured || checking)"
+            @onclick="CheckAsync">Actualizar configuración</button>
+</div>
+@if (checking) { <p role="status">Comprobando…</p> }
+
+@code {
+    private string? CheckMessage(ManifestCheckOutcome outcome, bool web)
+    {
+        var source = web ? "El catálogo Web" : "El origen del manifiesto principal";
+        return outcome switch
+        {
+            ManifestCheckOutcome.PrivateTokenMissing => $"{source} requiere un token de GitHub con permiso de lectura de contenido.",
+            ManifestCheckOutcome.PrivateTokenUnavailable => $"{source} requiere acceso al token guardado en el dispositivo.",
+            ManifestCheckOutcome.PrivateAccess => $"{source} rechazó el acceso. Revisa el token de lectura y sus permisos.",
+            ManifestCheckOutcome.Offline => $"{source} no respondió. StreamHub sigue usando la configuración disponible.",
+            ManifestCheckOutcome.ServerBusy => $"{source} pidió esperar. Próxima comprobación a partir de {Remote.NextCheck.ToLocalTime():g}.",
+            ManifestCheckOutcome.Invalid => $"{source} devolvió una respuesta que no superó la validación.",
+            _ => null
+        };
+    }
+
+    [Parameter] public string? ButtonClass { get; set; }
+    [Parameter] public string? ActionsClass { get; set; }
+    [Parameter] public Func<Uri, Task<bool>>? OpenDownload { get; set; }
+    [Parameter] public Func<UpdateRelease, CancellationToken, Task<string?>>? InstallPackage { get; set; }
+    private CancellationTokenSource? activeInstall;
+    private UpdateRelease? installingRelease;
+    private bool checking;
+    private bool installing => activeInstall is not null;
+    private bool disposed;
+    private string? downloadError;
+    private string? installResult;
+
+    protected override void OnInitialized()
+    {
+        Remote.CheckCompleted += OnCheckCompleted;
+        Remote.ManifestChanged += OnManifestChanged;
+    }
+
+    private void OnManifestChanged()
+    {
+        if (!disposed) _ = InvokeAsync(() =>
+        {
+            if (!disposed && installingRelease != Remote.AvailableUpdate) activeInstall?.Cancel();
+        });
+    }
+
+    private void OnCheckCompleted()
+    {
+        if (!disposed) _ = InvokeAsync(() => { if (!disposed) StateHasChanged(); });
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        Remote.CheckCompleted -= OnCheckCompleted;
+        Remote.ManifestChanged -= OnManifestChanged;
+        activeInstall?.Cancel();
+    }
+
+    private async Task InstallAsync(UpdateRelease update)
+    {
+        if (disposed || InstallPackage is not { } install || installing || update != Remote.AvailableUpdate) return;
+        using var cancellation = new CancellationTokenSource();
+        activeInstall = cancellation;
+        installingRelease = update;
+        installResult = null;
+        try
+        {
+            var result = await install(update, cancellation.Token);
+            if (!cancellation.IsCancellationRequested) installResult = result;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        finally
+        {
+            activeInstall = null;
+            installingRelease = null;
+        }
+    }
+
+    private async Task OpenDriveAsync(Uri? download)
+    {
+        downloadError = null;
+        if (OpenDownload is { } open && download is not null && UpdateDownloadLink.IsAllowed(download))
+        {
+            try { if (await open(download)) return; }
+            catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException) { }
+        }
+        downloadError = "No se pudo abrir Google Drive.";
+    }
+
+    private async Task CheckAsync()
+    {
+        checking = true;
+        try { await Remote.RefreshAsync(CancellationToken.None, manual: true); }
+        finally { checking = false; }
+    }
+
+    private static string ServiceName(string id) => id switch
+    {
+        "tmdb" => "TMDB",
+        "introdb" => "IntroDB",
+        "subdl" => "SubDL",
+        "opensubtitles" => "OpenSubtitles",
+        _ => id
+    };
+
+    private string Status(RemoteServicePolicy service) => service.Status switch
+    {
+        "maintenance" => "En mantenimiento",
+        "retired" => "Retirado",
+        _ when !service.Enabled => "Desactivado",
+        _ when UpdateService.Comparable(Remote.InstalledVersion) <
+            UpdateService.Comparable(Version.Parse(service.MinimumVersion)) => "Requiere actualizar StreamHub",
+        "operational" => "Operativo",
+        "degraded" => "Con incidencias",
+        "unverified" => "Sin comprobar",
+        _ => "Temporalmente no disponible"
+    };
+}

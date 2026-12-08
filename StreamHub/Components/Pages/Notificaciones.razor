@@ -1,0 +1,58 @@
+@page "/notificaciones"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject CatalogNotifications Notifications
+
+<PageTitle>Notificaciones · StreamHub</PageTitle>
+<h1>Notificaciones</h1>
+@if (!Ready) { <CatalogSkeleton /> }
+else if (Error is not null) { <ErrorState Message="@Error" OnRetry="ReloadAsync" /> }
+else if (items.Count == 0)
+{
+    <p>No hay estrenos recientes en Mi lista ni episodios emitidos recientemente en las series que sigues.</p>
+}
+else
+{
+    <p>@items.Count(item => !read.Contains(item.Id)) pendientes</p>
+    @if (items.Any(item => !read.Contains(item.Id)))
+    {
+        <button class="btn-tv sutil" data-nav type="button" @onclick="MarkAllAsync">Marcar todas como leídas</button>
+    }
+    <ul class="history-list">
+        @foreach (var item in items)
+        {
+            <li class="history-entry" @key="item.Id">
+                <div><a data-nav href="@item.Href">@item.Title</a><small> · @item.Kind · @item.Date.ToString("dd/MM/yyyy")</small></div>
+                @if (!read.Contains(item.Id))
+                {
+                    <button class="btn-tv sutil" data-nav type="button" @onclick="() => MarkAsync(item)">Marcar como leída</button>
+                }
+            </li>
+        }
+    </ul>
+}
+<p class="catalog-note">Se muestran fechas de TMDB. La emisión o el estreno no garantizan una fuente de reproducción.</p>
+
+@code {
+    private IReadOnlyList<CatalogNotification> items = [];
+    private HashSet<string> read = [];
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        var id = Profile!.Id;
+        read = await Notifications.ReadAsync(id, ct);
+        items = await Notifications.GetAsync(id, Active.Language, ct);
+    }
+
+    private async Task MarkAsync(CatalogNotification item)
+    {
+        read.Add(item.Id);
+        await Notifications.MarkReadAsync(Profile!.Id, [item.Id], Cts.Token);
+    }
+
+    private async Task MarkAllAsync()
+    {
+        read.UnionWith(items.Select(item => item.Id));
+        await Notifications.MarkReadAsync(Profile!.Id, items.Select(item => item.Id), Cts.Token);
+    }
+}

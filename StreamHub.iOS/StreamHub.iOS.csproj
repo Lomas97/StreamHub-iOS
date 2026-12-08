@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk.Razor">
+  <Import Project="../packaging/MobileRemoteConfiguration.props" />
   <PropertyGroup>
     <TargetFramework>net10.0-ios</TargetFramework>
     <OutputType>Exe</OutputType>
@@ -15,6 +16,9 @@
     <SupportedOSPlatformVersion>16.0</SupportedOSPlatformVersion>
     <MtouchLink>None</MtouchLink>
     <UseInterpreter>true</UseInterpreter>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(FriendsEdition)' == 'true'">
+    <DefineConstants>$(DefineConstants);FRIENDS_EDITION</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <MauiIcon Include="../StreamHub/wwwroot/streamhub.svg" Color="#10151d" BaseSize="192,192" />

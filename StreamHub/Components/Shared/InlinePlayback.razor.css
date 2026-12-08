@@ -1,0 +1,53 @@
+.player-exit-fullscreen, .player-fullscreen-edge { display: none; }
+
+.inline-playback-screen:is(:fullscreen, .player-viewport) {
+    width: 100vw !important;
+    height: 100vh !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    aspect-ratio: auto !important;
+    overflow: hidden;
+    background: #000;
+}
+
+.inline-playback-screen.player-viewport { position: fixed !important; inset: 0 !important; z-index: 10000; }
+
+.inline-playback-screen:is(:fullscreen, .player-viewport) > :is(iframe, video) {
+    position: absolute;
+    inset: 0;
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    object-fit: contain;
+    border: 0;
+}
+
+.inline-playback-screen:is(:fullscreen, .player-viewport) .player-exit-fullscreen {
+    display: block;
+    position: absolute;
+    top: 1rem;
+    right: 1rem;
+    z-index: 2;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .16s ease;
+}
+.inline-playback-screen:is(:fullscreen, .player-viewport).player-controls-visible .player-exit-fullscreen {
+    opacity: 1;
+    pointer-events: auto;
+}
+.inline-playback-screen:is(:fullscreen, .player-viewport):has(> iframe) .player-fullscreen-edge {
+    display: block;
+    position: absolute;
+    z-index: 1;
+    inset: 0 0 auto;
+    height: 2rem;
+}
+@media (prefers-reduced-motion: reduce) {
+    .player-exit-fullscreen { transition: none !important; }
+}
+
+.inline-playback-screen iframe:focus-visible { outline: 3px solid var(--accent, #b8a4ff); outline-offset: -3px; }

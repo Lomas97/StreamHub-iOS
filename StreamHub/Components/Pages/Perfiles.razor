@@ -1,0 +1,72 @@
+@page "/perfiles"
+@rendermode AppRenderModes.Server
+@inject IProfileService Profiles
+@inject IActiveProfileService Active
+@inject NavigationManager Nav
+
+<PageTitle>Perfiles · StreamHub</PageTitle>
+
+<h1 class="titulo-centro">¿Quién está viendo?</h1>
+
+@if (!loaded)
+{
+    <p>Cargando…</p>
+}
+else
+{
+    <ProfilePicker Profiles="list" OnSelect="Select" OnSave="Save" OnDelete="Delete" />
+    @if (message is not null) { <p role="alert">@message</p> }
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "paraHdfull")] public bool ForHdfullSetup { get; set; }
+
+    private List<Profile> list = [];
+    private bool loaded;
+    private string? message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Active.EnsureLoadedAsync();
+        list = await Profiles.GetProfilesAsync();
+        loaded = true;
+    }
+
+    private async Task Select(Profile profile)
+    {
+        message = null;
+        try
+        {
+            await Active.SetActiveAsync(profile);
+            Nav.NavigateTo(ForHdfullSetup ? "/ajustes/hdfull?desdeInicializacion=true" : "/");
+        }
+        catch (InvalidOperationException ex) { message = ex.Message; }
+    }
+
+    private async Task<string?> Save(Profile p)
+    {
+        try
+        {
+            await Profiles.SaveAsync(p);
+            list = await Profiles.GetProfilesAsync();
+            if (Active.Current?.Id == p.Id)
+                await Active.SetActiveAsync(list.FirstOrDefault(x => x.Id == p.Id));
+            return null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ex.Message;
+        }
+        catch (Exception ex)
+        {
+            return "No se pudo guardar: " + ex.Message;
+        }
+    }
+
+    private async Task Delete(Profile p)
+    {
+        await Profiles.DeleteAsync(p.Id);
+        if (Active.Current?.Id == p.Id) await Active.SetActiveAsync(null);
+        list = await Profiles.GetProfilesAsync();
+    }
+}

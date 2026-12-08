@@ -1,0 +1,47 @@
+@inject IConfiguration Configuration
+
+<!DOCTYPE html>
+<html lang="es" data-theme="streamhub" data-cast-receiver="@(Configuration["Casting:ReceiverId"])">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="/" />
+    <ResourcePreloader />
+    <link rel="stylesheet" href="@Assets["lib/bootstrap/dist/css/bootstrap.min.css"]" />
+    <link rel="stylesheet" href="@Assets["app.css"]" />
+    <link rel="stylesheet" href="@Assets["css/themes.css"]" />
+    <link rel="stylesheet" href="@Assets["css/componentes.css"]" />
+    <link rel="stylesheet" href="@Assets["StreamHub.styles.css"]" />
+    <link rel="stylesheet" href="@Assets["css/streamhub.css"]" />
+    <link rel="stylesheet" href="@Assets["css/big-picture.css"]" />
+    <link rel="manifest" href="/streamhub.webmanifest" />
+    <meta name="theme-color" content="#0b0e14" />
+    <ImportMap />
+    <link rel="icon" type="image/svg+xml" href="streamhub.svg" />
+    <HeadOutlet @rendermode="AppRenderModes.Server" />
+</head>
+
+<body>
+    <Routes @rendermode="@(HttpContext.AcceptsInteractiveRouting() ? AppRenderModes.Server : null)" />
+    <ReconnectModal />
+    <script src="@Assets["js/install.js"]"></script>
+    <script src="@Assets["js/tvnav.js"]"></script>
+    <script src="@Assets["js/carousels.js"]"></script>
+    <script src="@Assets["js/big-picture.js"]"></script>
+    <script src="@Assets["js/big-picture-previews.js"]"></script>
+    <script src="@Assets["js/voice-search.js"]"></script>
+    <script src="@Assets["js/player-fullscreen.js"]"></script>
+    <script src="@Assets["js/playback-progress.js"]"></script>
+    <script src="@Assets["js/player-controls.js"]"></script>
+    <script src="@Assets["js/casting.js"]"></script>
+    <script src="@Assets["js/vidrift.js"]"></script>
+    <script src="@Assets["js/hls-player.js"]"></script>
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
+</body>
+
+</html>
+
+@code {
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+}

@@ -42,18 +42,44 @@
     for (const name of ['play', 'pause', 'ended', 'timeupdate'])
         document.addEventListener(name, videoEvent, true);
 
-    function updateAudio(video) {
+    const hlsAudioVideos = new WeakSet();
+    const initializedSubtitles = new WeakSet();
+    const subtitleSelector = 'track[data-m-subtitle]';
+    function showPreferredSubtitle(track) {
+        if (!track?.track || initializedSubtitles.has(track) || !track.closest('.m-video')) return;
+        track.track.mode = 'showing';
+        initializedSubtitles.add(track);
+    }
+
+    new MutationObserver(records => {
+        for (const record of records)
+            for (const node of record.addedNodes) {
+                if (node.matches?.(subtitleSelector)) showPreferredSubtitle(node);
+                else node.querySelectorAll?.(subtitleSelector).forEach(showPreferredSubtitle);
+            }
+    }).observe(document.body, { childList: true, subtree: true });
+
+    function showAudioTracks(video, tracks, selected) {
         const menu = video.closest('.m-playback')?.querySelector('[data-m-audio]');
         if (!menu) return;
-        const tracks = Array.from(video.audioTracks ?? []);
         menu.replaceChildren(...tracks.map((track, index) =>
             new Option(track.label || track.language || 'Audio ' + (index + 1), index)));
-        menu.value = String(tracks.findIndex(track => track.enabled));
+        menu.value = String(selected);
         menu.parentElement.hidden = tracks.length < 2;
     }
+    function updateAudio(video) {
+        if (hlsAudioVideos.has(video)) return;
+        const tracks = Array.from(video.audioTracks ?? []);
+        showAudioTracks(video, tracks, tracks.findIndex(track => track.enabled));
+    }
+    document.addEventListener('streamhub:hls-audio', event => {
+        hlsAudioVideos.add(event.target);
+        showAudioTracks(event.target, event.detail.tracks, event.detail.selected);
+    });
     document.addEventListener('loadedmetadata', event => {
         const video = event.target;
         if (!(video instanceof HTMLVideoElement) || !video.closest('.m-video')) return;
+        showPreferredSubtitle(video.querySelector(subtitleSelector));
         updateAudio(video);
         for (const name of ['addtrack', 'removetrack', 'change'])
             video.audioTracks?.addEventListener(name, () => updateAudio(video));
@@ -70,8 +96,13 @@
         const menu = event.target;
         const video = menu.closest?.('.m-playback')?.querySelector('video');
         if (!video) return;
-        if (menu.matches('[data-m-audio]'))
-            Array.from(video.audioTracks ?? []).forEach((track, index) => { track.enabled = index === Number(menu.value); });
+        if (menu.matches('[data-m-audio]')) {
+            const selected = Number(menu.value);
+            if (hlsAudioVideos.has(video))
+                video.dispatchEvent(new CustomEvent('streamhub:hls-select-audio', { bubbles: true, detail: selected }));
+            else
+                Array.from(video.audioTracks ?? []).forEach((track, index) => { track.enabled = index === selected; });
+        }
         if (menu.matches('[data-m-quality]'))
             video.dispatchEvent(new CustomEvent('streamhub:hls-select', { bubbles: true, detail: Number(menu.value) }));
     });
@@ -115,5 +146,9 @@
         observer.observe(tail);
     }
 
-    window.streamHubMobile = { scrollTop: () => window.scrollTo(0, 0), observeCatalog };
+    window.streamHubMobile = {
+        scrollTop: () => window.scrollTo(0, 0),
+        pausePlayer: player => player?.querySelector('video')?.pause(),
+        observeCatalog
+    };
 })();

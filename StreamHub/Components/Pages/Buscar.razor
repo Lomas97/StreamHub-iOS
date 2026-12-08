@@ -1,0 +1,134 @@
+@page "/buscar"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject ITmdbClient Tmdb
+
+<PageTitle>Buscar · StreamHub</PageTitle>
+<h1>@(query.Length == 0 ? "Buscar" : $"Resultados para «{query}»")</h1>
+
+<div class="barra-filtros">
+    <label>Tipo
+        <select class="campo" data-nav @bind="tipo">
+            <option value="">Todo</option>
+            <option value="movie">Películas</option>
+            <option value="tv">Series</option>
+        </select>
+    </label>
+    <label>Categoría
+        <select class="campo" data-nav @bind="genero">
+            <option value="0">Todas</option>
+            @foreach (var g in ProviderCatalog.MovieGenres) { <option value="@g.Id">@g.Name</option> }
+        </select>
+    </label>
+    <a class="btn-tv" data-nav href="@($"/explorar?tipo={(tipo == "tv" ? "tv" : "movie")}&genero={genero}")">Explorar catálogo</a>
+</div>
+
+@if (Error is not null)
+{
+    <ErrorState Message="@Error" OnRetry="() => Search(query)" />
+}
+else if (busy)
+{
+    <p role="status">Buscando…</p>
+}
+else if (!string.IsNullOrWhiteSpace(query) && results.Count == 0 && collections.Count == 0 && !busy)
+{
+    <p>Sin resultados para «@query».</p>
+}
+
+@if (Filtered.Any())
+{
+    <Carousel Title="Películas y series">
+        @foreach (var m in Filtered) { <MediaCard Media="m" MediaType="@m.MediaType" /> }
+    </Carousel>
+}
+
+@if (collections.Count > 0)
+{
+    <h2>Colecciones</h2>
+    <ul class="personas">
+        @foreach (var collection in collections)
+        {
+            <li><a data-nav href="@($"/coleccion/{collection.Id}")">@collection.DisplayTitle</a></li>
+        }
+    </ul>
+}
+
+@if (people.Count > 0)
+{
+    <h2>Personas</h2>
+    <ul class="personas">
+        @foreach (var p in people)
+        {
+            <li><a data-nav href="@($"/persona/{p.Id}")">@p.DisplayTitle</a></li>
+        }
+    </ul>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "q")] public string? SearchQuery { get; set; }
+    private string query = string.Empty;
+    private string? lastQuery;
+    private int searchVersion;
+    private string tipo = string.Empty;
+    private int genero;
+
+    private IEnumerable<MediaSummary> Filtered => media
+        .Where(m => tipo == "" || m.MediaType == tipo)
+        .Where(m => genero == 0 || m.GenreIds?.Contains(m.MediaType == "tv" ? ProviderCatalog.TvGenre(genero) : genero) == true);
+    private bool busy;
+    private List<MediaSummary> results = [];
+    private List<MediaSummary> media = [];
+    private List<MediaSummary> people = [];
+    private List<MediaSummary> collections = [];
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var term = SearchQuery?.Trim() ?? "";
+        if (!Ready || term == lastQuery)
+            return;
+        lastQuery = term;
+        await Search(term);
+    }
+
+    private async Task Search(string text)
+    {
+        var version = ++searchVersion;
+        query = text;
+        Error = null;
+        results = [];
+        media = [];
+        people = [];
+        collections = [];
+        if (text.Length is 0 or > 100)
+        {
+            busy = false;
+            if (text.Length > 100) Error = "La búsqueda admite hasta 100 caracteres.";
+            return;
+        }
+        busy = true;
+        try
+        {
+            var page = await Tmdb.SearchMultiAsync(text, Active.Language, 1, Cts.Token);
+            if (version != searchVersion) return;
+            results = page.Results;
+            media = results.Where(r => r.MediaType is "movie" or "tv").ToList();
+            people = results.Where(r => r.MediaType == "person").ToList();
+            try
+            {
+                var found = await Tmdb.GetListAsync("search/collection",
+                    $"query={Uri.EscapeDataString(text)}&language={Uri.EscapeDataString(Active.Language)}", Cts.Token);
+                if (version == searchVersion) collections = found.Results.Take(12).ToList();
+            }
+            catch (TmdbException) { }
+        }
+        catch (TmdbException ex)
+        {
+            if (version == searchVersion) Error = ex.Message;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        if (version == searchVersion) busy = false;
+    }
+}

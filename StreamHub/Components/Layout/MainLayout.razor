@@ -1,0 +1,31 @@
+@inherits LayoutComponentBase
+
+<div class="shell">
+    <header class="topbar">
+        <a class="marca" data-nav href=""><img class="brand-mark" src="/streamhub.svg" alt="" /><MonthlyBrand /></a>
+        <HeaderSearch @rendermode="AppRenderModes.Server" />
+        <ProfileChip @rendermode="AppRenderModes.Server" />
+        <nav class="topbar-links" aria-label="Navegación principal">
+            <NavLink class="nav-tv" data-nav href="" Match="NavLinkMatch.All">Inicio</NavLink>
+            <NavLink class="nav-tv" data-nav href="explorar">Explorar</NavLink>
+            <a class="nav-tv" data-nav href="/explorar?tipo=movie">Películas</a>
+            <a class="nav-tv" data-nav href="/explorar?tipo=tv">Series</a>
+            <NavLink class="nav-tv" data-nav href="mi-lista">Mi lista</NavLink>
+            <NavLink class="nav-tv" data-nav href="historial">Historial</NavLink>
+            <NavLink class="nav-tv" data-nav href="calendario">Calendario</NavLink>
+        </nav>
+    </header>
+
+    <main id="contenido-principal" tabindex="-1">
+        @Body
+    </main>
+
+</div>
+
+<div id="blazor-error-ui" role="alert" data-nosnippet style="display: none">
+    <strong>StreamHub ha encontrado un error.</strong>
+    <span>Para ver la causa, consulta la consola donde arrancaste StreamHub.</span>
+    <a href="." class="reload">Recargar</a>
+    <button type="button" class="dismiss" aria-label="Cerrar aviso">×</button>
+</div>
+

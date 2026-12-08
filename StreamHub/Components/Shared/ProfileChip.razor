@@ -1,0 +1,164 @@
+@implements IDisposable
+@inject IActiveProfileService Active
+@inject ProfileExperienceStore Experience
+@inject IJSRuntime JS
+@inject CatalogNotifications Notifications
+@inject LibrarySyncLinks LibraryLinks
+
+<div class="profile-menu" data-streamhub-profile="@Active.Current?.Id" @onkeydown="HandleKeys">
+<button type="button" class="btn-tv perfil-chip" data-nav @onclick="ToggleMenuAsync"
+        aria-expanded="@showMenu" aria-controls="profile-actions">
+    @if (AvatarStore.Url(Active.Current?.AvatarImage) is { } img)
+    {
+        <img src="@img" alt="" />
+    }
+    else if (Active.Current?.Name is { Length: > 0 } name)
+    {
+        <span class="ini">@name[..1].ToUpperInvariant()</span>
+    }
+    <span class="profile-menu__name">@(Active.Current?.Name ?? "Perfil")</span>
+    @if (syncPending)
+    {
+        <span role="img" aria-label="Sincronización pendiente" title="Sincronización pendiente">↻</span>
+    }
+    <span class="profile-menu__chevron" aria-hidden="true"></span>
+</button>
+@if (showMenu)
+{
+    <button class="profile-menu__dismiss" type="button" tabindex="-1" aria-label="Cerrar opciones de perfil" @onclick="CloseMenu"></button>
+    <nav id="profile-actions" class="profile-menu__links" aria-label="Opciones de perfil">
+        @if (Active.Current is not null)
+        {
+            <div class="profile-menu__heading">
+                @if (AvatarStore.Url(Active.Current.AvatarImage) is { } avatar)
+                {
+                    <img class="account-avatar" src="@avatar" alt="" />
+                }
+                else
+                {
+                    <span class="account-avatar" aria-hidden="true">@Active.Current.Name.FirstOrDefault().ToString().ToUpperInvariant()</span>
+                }
+                <strong>@Active.Current.Name</strong>
+            </div>
+            <a data-nav href="/ajustes" @onclick="CloseMenu">
+                <span class="account-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg></span>Ajustes de mi perfil
+            </a>
+            <a data-nav href="/notificaciones" @onclick="CloseMenu">
+                <span class="account-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 6-2 8-2 8h16s-2-2-2-8M10 20h4"/></svg></span>
+                Notificaciones
+                @if (unread > 0) { <small class="profile-menu__unread" aria-label="@($"{unread} pendientes")">@unread</small> }
+            </a>
+            <a data-nav href="/estadisticas" @onclick="CloseMenu">
+                <span class="account-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20h16M7 16v-4m5 4V8m5 8V4"/></svg></span>Estadísticas
+            </a>
+        }
+        <a class="profile-menu__switch" data-nav href="/perfiles" @onclick="CloseMenu">
+            <span class="account-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 8h16m-4-4 4 4-4 4M21 16H5m4-4-4 4 4 4"/></svg></span>
+            @(Active.Current is null ? "Elegir perfil" : "Cambiar de perfil")
+        </a>
+    </nav>
+}
+</div>
+
+@code {
+    private bool showMenu;
+    private int unread;
+    private bool syncPending, disposed;
+    private int syncRead;
+    private readonly CancellationTokenSource lifetime = new();
+
+    private async Task ToggleMenuAsync()
+    {
+        showMenu = !showMenu;
+        unread = 0;
+        if (!showMenu || Active.Current is not { } profile) return;
+        try
+        {
+            var items = await Notifications.GetAsync(profile.Id, Active.Language, lifetime.Token);
+            var read = await Notifications.ReadAsync(profile.Id, lifetime.Token);
+            if (showMenu && Active.Current?.Id == profile.Id)
+                unread = items.Count(item => !read.Contains(item.Id));
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (JSDisconnectedException) { }
+        catch (System.Data.Common.DbException) { }
+    }
+
+    private bool interactive;
+    private void CloseMenu() => showMenu = false;
+    private void HandleKeys(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape") CloseMenu();
+    }
+    protected override async Task OnInitializedAsync()
+    {
+        Active.Changed += OnChanged;
+        await Active.EnsureLoadedAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        interactive = true;
+        LibraryLinks.Changed += OnSyncChanged;
+        await RefreshSyncStatusAsync();
+        await ApplyModeAsync();
+        if (!disposed && syncPending) StateHasChanged();
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        if (disposed) return;
+        if (interactive)
+        {
+            await RefreshSyncStatusAsync();
+            await ApplyModeAsync();
+        }
+        if (!disposed) StateHasChanged();
+    });
+
+    private void OnSyncChanged(int profile)
+    {
+        if (disposed || Active.Current?.Id != profile) return;
+        _ = InvokeAsync(async () =>
+        {
+            await RefreshSyncStatusAsync();
+            if (!disposed) StateHasChanged();
+        });
+    }
+
+    private async Task RefreshSyncStatusAsync()
+    {
+        if (disposed) return;
+        var read = ++syncRead;
+        var profile = Active.Current?.Id;
+        if (profile is null) { syncPending = false; return; }
+        try
+        {
+            var link = (await LibraryLinks.ReadAsync(lifetime.Token)).FirstOrDefault(item => item.Profile == profile);
+            if (!disposed && read == syncRead && Active.Current?.Id == profile)
+                syncPending = link is not null && LibraryLinks.GetStatus(link.Profile, link.Stamp)?.Succeeded != true;
+        }
+        catch (OperationCanceledException) when (disposed) { }
+        catch (System.Data.Common.DbException) { }
+    }
+
+    private async Task ApplyModeAsync()
+    {
+        try
+        {
+            var value = await Experience.GetAsync(Active.Current?.Id ?? 0);
+            await JS.InvokeVoidAsync("streamhub.setTvMode", value.Television);
+        }
+        catch (JSDisconnectedException) { }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        LibraryLinks.Changed -= OnSyncChanged;
+        Active.Changed -= OnChanged;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

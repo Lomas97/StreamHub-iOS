@@ -21,14 +21,19 @@ public sealed record LocalTitle(string Type, int Id, string Name, string? Poster
         item.BackdropPath, item.DisplayDate is { Length: >= 4 } date ? date[..4] : null, item.VoteAverage);
 }
 public sealed record LocalPlayback(LocalTitle Title, int? Season, int? Episode, double Seconds, double Percent, DateTimeOffset Date,
-    double? DurationSeconds = null, bool HiddenFromContinue = false);
-public sealed record LocalCollection(string Name, string? Description, List<LocalTitle> Items);
+    double? DurationSeconds = null, bool HiddenFromContinue = false, DateTimeOffset? ResetAt = null)
+{
+    internal DateTimeOffset? LastReset => ResetAt ?? (Percent == 0 && Seconds == 0 ? Date : null);
+}
+public sealed record LocalCollection(string Name, string? Description, List<LocalTitle> Items, string? SyncId = null);
 public sealed record LocalProviderChoice(string Id, bool Enabled = true);
 public sealed record LocalPlaybackPreference(string? ProviderId = null, string? Language = null,
     string? SubtitleLanguage = null, double Offset = 0);
 public sealed record LocalExperience(string? Audio = null, string? Subtitles = null, bool Television = false,
-    List<JsonElement>? Sections = null, bool SkipSegments = true);
+    List<JsonElement>? Sections = null, bool SkipSegments = true, int? AutoNextSeconds = null);
 public sealed record LocalStatistics(int Sessions = 0, double EffectiveSeconds = 0, int Completed = 0);
+public sealed record LocalSyncName(string LocalName, bool KeepLocalName);
+public sealed record LocalSyncTarget(string Profile, string Fingerprint);
 
 public sealed class LocalData
 {
@@ -38,15 +43,20 @@ public sealed class LocalData
     public Dictionary<int, List<LocalPlayback>> History { get; set; } = [];
     public Dictionary<int, HashSet<string>> ExtraProviders { get; set; } = [];
     public Dictionary<int, List<LocalTitle>> Favorites { get; set; } = [];
+    public Dictionary<int, Dictionary<int, bool>> SeriesFollows { get; set; } = [];
     public Dictionary<int, List<LocalCollection>> Collections { get; set; } = [];
     public Dictionary<int, List<LocalProviderChoice>> Providers { get; set; } = [];
     public Dictionary<int, string> PreferredProviders { get; set; } = [];
     public Dictionary<int, LocalExperience> Experience { get; set; } = [];
     public Dictionary<string, LocalPlaybackPreference> PlaybackPreferences { get; set; } = [];
     public Dictionary<int, LocalStatistics> Statistics { get; set; } = [];
+    public Dictionary<int, Dictionary<string, SyncPlaybackSession>> PlaybackSessions { get; set; } = [];
+    public bool PlaybackSessionsImported { get; set; }
     public Dictionary<string, JsonElement> PreviousPreferences { get; set; } = [];
     public Dictionary<string, JsonElement> Snapshot { get; set; } = [];
     public Dictionary<int, LibrarySyncSnapshot> SyncBaseline { get; set; } = [];
+    public Dictionary<int, LocalSyncName> SyncNames { get; set; } = [];
+    public Dictionary<int, LocalSyncTarget?> PendingSyncTargets { get; set; } = [];
     public Dictionary<int, List<string>> Searches { get; set; } = [];
     public Dictionary<int, bool> AutoNext { get; set; } = [];
     public HashSet<int> ReducedMotion { get; set; } = [];
@@ -59,10 +69,59 @@ public sealed class LocalState(string directory)
     public bool Exists => File.Exists(PathToFile);
     public LocalData Data { get; private set; } = new();
     public LocalProfile Profile => Data.Profiles.First(profile => profile.Id == Data.ProfileId);
+    internal bool IsSubtitleServiceAllowed(string id) =>
+        Data.Providers.GetValueOrDefault(Profile.Id)?.FirstOrDefault(choice => choice.Id == id)?.Enabled ?? true;
+
+    internal Task SetSubtitleServiceAsync(string id, bool enabled)
+    {
+        var profile = Profile.Id;
+        return ChangeAsync(data =>
+        {
+            if (!data.Profiles.Any(item => item.Id == profile)) return;
+            if (!data.Providers.TryGetValue(profile, out var choices))
+                data.Providers[profile] = choices = [];
+            choices.RemoveAll(choice => choice.Id == id);
+            choices.Add(new(id, enabled));
+        });
+    }
+
     public IReadOnlyList<LocalTitle> List => Data.Lists.GetValueOrDefault(Profile.Id) ?? [];
-    public IReadOnlyList<LocalPlayback> Recent => Data.History.GetValueOrDefault(Profile.Id) ?? [];
+    public IReadOnlyList<LocalPlayback> Recent => Data.History.GetValueOrDefault(Profile.Id)?
+        .Where(item => item.Percent > 0 || item.Seconds > 0).ToArray() ?? [];
     public IReadOnlyList<LocalTitle> Favorites => Data.Favorites.GetValueOrDefault(Profile.Id) ?? [];
+    internal IEnumerable<int> FollowedSeries()
+    {
+        var choices = Data.SeriesFollows.GetValueOrDefault(Profile.Id) ?? [];
+        return choices.Where(item => item.Value).Select(item => item.Key)
+            .Concat(Recent.Select(item => item.Title).Concat(List).Where(item => item.Type == "tv").Select(item => item.Id))
+            .Where(id => choices.GetValueOrDefault(id, true)).Distinct();
+    }
+
+    internal Task SetSeriesFollowAsync(int id, bool following)
+    {
+        var profile = Profile.Id;
+        return ChangeAsync(data =>
+        {
+            if (!data.SeriesFollows.TryGetValue(profile, out var choices)) data.SeriesFollows[profile] = choices = [];
+            choices[id] = following;
+        });
+    }
     public IReadOnlyList<LocalCollection> Collections => Data.Collections.GetValueOrDefault(Profile.Id) ?? [];
+    internal int? AutoNextPreference(int profile) =>
+        Data.Experience.GetValueOrDefault(profile)?.AutoNextSeconds ??
+        (Data.AutoNext.TryGetValue(profile, out var enabled) ? enabled ? 5 : 0 : null);
+
+    public LocalStatistics ProfileStatistics
+    {
+        get
+        {
+            var imported = Data.Statistics.GetValueOrDefault(Profile.Id) ?? new();
+            if (!Data.PlaybackSessions.TryGetValue(Profile.Id, out var sessions)) return imported;
+            var visible = sessions.Values.Where(item => !item.Deleted).ToArray();
+            return new(imported.Sessions + visible.Length, imported.EffectiveSeconds + visible.Sum(item => item.EffectiveSeconds),
+                imported.Completed + visible.Count(item => item.Completed));
+        }
+    }
 
     private static readonly JsonSerializerOptions Json = JsonSerializerOptions.Web;
 
@@ -76,10 +135,18 @@ public sealed class LocalState(string directory)
     public async Task LoadAsync()
     {
         if (!File.Exists(PathToFile)) return;
-        await using var file = File.OpenRead(PathToFile);
-        Data = await JsonSerializer.DeserializeAsync<LocalData>(file, Json) ?? new();
-        if (Data.Profiles.Count == 0) Data.Profiles.Add(new(1, "Perfil"));
-        if (!Data.Profiles.Any(profile => profile.Id == Data.ProfileId)) Data.ProfileId = Data.Profiles[0].Id;
+        await gate.WaitAsync();
+        try
+        {
+            LocalData loaded;
+            await using (var file = File.OpenRead(PathToFile))
+                loaded = await JsonSerializer.DeserializeAsync<LocalData>(file, Json) ?? new();
+            if (loaded.Profiles.Count == 0) loaded.Profiles.Add(new(1, "Perfil"));
+            if (!loaded.Profiles.Any(profile => profile.Id == loaded.ProfileId)) loaded.ProfileId = loaded.Profiles[0].Id;
+            if (EnsureCollectionIdentities(loaded) | ImportPlaybackSessions(loaded)) await SaveAsync(loaded);
+            Data = loaded;
+        }
+        finally { gate.Release(); }
     }
 
     public async Task ImportAsync(LocalData imported)
@@ -92,39 +159,150 @@ public sealed class LocalState(string directory)
                 imported.Profiles.Select(profile => profile.Id).Distinct().Count() != imported.Profiles.Count ||
                 imported.Profiles.All(profile => profile.Id != imported.ProfileId))
                 throw new InvalidDataException("La copia personal no contiene perfiles válidos.");
+            EnsureCollectionIdentities(imported);
+            ImportPlaybackSessions(imported);
             await SaveAsync(imported);
             Data = imported;
         }
         finally { gate.Release(); }
     }
 
-    public async Task ChangeAsync(Action<LocalData> edit)
+    public Task ChangeAsync(Action<LocalData> edit) => ChangeAsync(edit, null);
+
+    internal async Task<bool> ApplySyncAsync(int profile, Action<LocalData> edit, CancellationToken ct = default)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            if (Data.Profiles.All(item => item.Id != profile)) return false;
+            var staged = JsonSerializer.SerializeToElement(Data, Json).Deserialize<LocalData>(Json)
+                ?? throw new InvalidDataException("No se pudo preparar el estado de sincronización.");
+            edit(staged);
+            EnsureCollectionIdentities(staged);
+            ct.ThrowIfCancellationRequested();
+            await SaveAsync(staged);
+            Data = staged;
+            return true;
+        }
+        finally { gate.Release(); }
+    }
+
+    private async Task ChangeAsync(Action<LocalData> edit, Func<LocalData, Action>? captureRollback)
     {
         await gate.WaitAsync();
         try
         {
-            edit(Data);
-            await SaveAsync(Data);
+            var rollback = captureRollback?.Invoke(Data);
+            try
+            {
+                edit(Data);
+                EnsureCollectionIdentities(Data);
+                await SaveAsync(Data);
+            }
+            catch
+            {
+                rollback?.Invoke();
+                throw;
+            }
         }
         finally { gate.Release(); }
+    }
+
+    private static bool EnsureCollectionIdentities(LocalData data)
+    {
+        var changed = false;
+        foreach (var collections in data.Collections.Values)
+        {
+            var ids = new HashSet<Guid>();
+            for (var index = 0; index < collections.Count; index++)
+            {
+                var collection = collections[index];
+                if (!Guid.TryParseExact(collection.SyncId, "N", out var id) || id == Guid.Empty || !ids.Add(id))
+                {
+                    id = Guid.NewGuid();
+                    ids.Add(id);
+                }
+                var canonical = id.ToString("N");
+                if (canonical == collection.SyncId) continue;
+                collections[index] = collection with { SyncId = canonical };
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private sealed record ImportedSession(string Id, int ProfileId, string MediaType, int TmdbId, int SeasonNumber,
+        int EpisodeNumber, string StartedAt, string LastActivity, double EffectiveSeconds, int Completed, int Deleted);
+
+    private static bool ImportPlaybackSessions(LocalData data)
+    {
+        if (data.PlaybackSessionsImported || !data.Snapshot.TryGetValue("playbackSessions", out var rows) ||
+            rows.ValueKind != JsonValueKind.Array) return false;
+        var known = data.Profiles.Select(profile => profile.Id).ToHashSet();
+        foreach (var row in rows.EnumerateArray())
+        {
+            ImportedSession? imported;
+            try { imported = row.Deserialize<ImportedSession>(Json); }
+            catch (JsonException) { continue; }
+            if (imported is null || !known.Contains(imported.ProfileId) ||
+                !DateTimeOffset.TryParse(imported.StartedAt, System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal, out var started) ||
+                !DateTimeOffset.TryParse(imported.LastActivity, System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal, out var activity)) continue;
+            var item = new SyncPlaybackSession(imported.Id, new(imported.MediaType, imported.TmdbId),
+                imported.SeasonNumber, imported.EpisodeNumber, started, activity,
+                imported.EffectiveSeconds, imported.Completed != 0, imported.Deleted != 0);
+            if (!item.Valid) continue;
+            if (!data.PlaybackSessions.TryGetValue(imported.ProfileId, out var sessions))
+                data.PlaybackSessions[imported.ProfileId] = sessions = [];
+            if (!sessions.TryAdd(item.Id, item) || item.Deleted ||
+                !data.Statistics.TryGetValue(imported.ProfileId, out var totals)) continue;
+            data.Statistics[imported.ProfileId] = new(Math.Max(0, totals.Sessions - 1),
+                Math.Max(0, totals.EffectiveSeconds - item.EffectiveSeconds), Math.Max(0, totals.Completed - (item.Completed ? 1 : 0)));
+        }
+        data.PlaybackSessionsImported = true;
+        return true;
     }
 
     private async Task SaveAsync(LocalData data)
     {
         Directory.CreateDirectory(directory);
-        var pending = PathToFile + ".writing";
-        await using (var file = File.Create(pending))
-            await JsonSerializer.SerializeAsync(file, data, Json);
-        File.Move(pending, PathToFile, overwrite: true);
+        var pending = $"{PathToFile}.{Guid.NewGuid():N}.writing";
+        try
+        {
+            await using (var file = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                await JsonSerializer.SerializeAsync(file, data, Json);
+            File.Move(pending, PathToFile, overwrite: true);
+        }
+        finally
+        {
+            try { File.Delete(pending); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
-    public Task ToggleAsync(LocalTitle title)
+    public Task ToggleAsync(LocalTitle title) => ToggleTitleAsync(title, data => data.Lists);
+
+    public Task ToggleFavoriteAsync(LocalTitle title) => ToggleTitleAsync(title, data => data.Favorites);
+
+    private Task ToggleTitleAsync(LocalTitle title, Func<LocalData, Dictionary<int, List<LocalTitle>>> select)
     {
         var id = Profile.Id;
         return ChangeAsync(data =>
         {
-            if (!data.Lists.TryGetValue(id, out var list)) data.Lists[id] = list = [];
+            var titles = select(data);
+            var list = titles.GetValueOrDefault(id)?.ToList() ?? [];
             if (list.RemoveAll(item => item.Type == title.Type && item.Id == title.Id) == 0) list.Insert(0, title);
+            titles[id] = list;
+        }, data =>
+        {
+            var titles = select(data);
+            var previous = titles.GetValueOrDefault(id);
+            return () =>
+            {
+                if (previous is null) titles.Remove(id);
+                else titles[id] = previous;
+            };
         });
     }
 
@@ -135,16 +313,48 @@ public sealed class LocalState(string directory)
             data.Profiles[index] = data.Profiles[index] with { Avatar = photo };
     });
 
-    public Task RecordAsync(int profile, LocalPlayback position) => ChangeAsync(data =>
+    private static Action CapturePlaybackRollback(LocalData data, int profile, string? playbackSession)
     {
+        var history = data.History.GetValueOrDefault(profile)?.ToList();
+        var sessions = data.PlaybackSessions.GetValueOrDefault(profile);
+        var previous = playbackSession is null ? null : sessions?.GetValueOrDefault(playbackSession);
+        return () =>
+        {
+            if (history is null) data.History.Remove(profile);
+            else data.History[profile] = history;
+            if (sessions is null) data.PlaybackSessions.Remove(profile);
+            else if (playbackSession is not null)
+            {
+                if (previous is null) sessions.Remove(playbackSession);
+                else sessions[playbackSession] = previous;
+            }
+        };
+    }
+
+    public Task RecordAsync(int profile, LocalPlayback position, DateTimeOffset sessionStartedAt,
+        string? playbackSession = null, double effectiveSeconds = 0) => ChangeAsync(data =>
+    {
+        if (data.Profiles.All(item => item.Id != profile)) return;
         if (!data.History.TryGetValue(profile, out var list)) data.History[profile] = list = [];
         var existing = list.FirstOrDefault(item => item.Title.Type == position.Title.Type && item.Title.Id == position.Title.Id &&
             item.Season == position.Season && item.Episode == position.Episode);
+        if (existing?.LastReset >= sessionStartedAt) return;
+        if (Guid.TryParseExact(playbackSession, "N", out _) && double.IsFinite(effectiveSeconds) &&
+            effectiveSeconds is >= 0 and <= 86_400)
+        {
+            if (!data.PlaybackSessions.TryGetValue(profile, out var sessions))
+                data.PlaybackSessions[profile] = sessions = [];
+            var previous = sessions.GetValueOrDefault(playbackSession!);
+            var sample = new SyncPlaybackSession(playbackSession!, new(position.Title.Type, position.Title.Id),
+                position.Season ?? 0, position.Episode ?? 0, sessionStartedAt, position.Date,
+                effectiveSeconds, position.Percent >= 100);
+            if (sample.Valid) sessions[playbackSession!] = previous?.Merge(sample) ?? sample;
+        }
         if (existing is { Percent: >= 100 } && position.Percent < 100) return;
         list.RemoveAll(item => item.Title.Type == position.Title.Type && item.Title.Id == position.Title.Id &&
             item.Season == position.Season && item.Episode == position.Episode);
-        list.Insert(0, position with { HiddenFromContinue = existing?.HiddenFromContinue ?? position.HiddenFromContinue });
-    });
+        list.Insert(0, position with { HiddenFromContinue = existing?.HiddenFromContinue ?? position.HiddenFromContinue, ResetAt = existing?.LastReset });
+    }, data => CapturePlaybackRollback(data, profile, playbackSession));
 
     public Task HideFromContinueAsync(LocalTitle title)
     {

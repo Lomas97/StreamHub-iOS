@@ -1,0 +1,171 @@
+@implements IDisposable
+@using Microsoft.AspNetCore.Components.Server.ProtectedBrowserStorage
+@inject ProtectedLocalStorage Storage
+@inject IActiveProfileService Active
+@inject NavigationManager Nav
+@inject ITmdbClient Tmdb
+
+<div class="header-search" @onkeydown="HandleKeys">
+    <form role="search" action="/buscar" autocomplete="off" autocorrect="off" spellcheck="false" @onsubmit="SubmitAsync" @onsubmit:preventDefault>
+        <input type="search" data-nav aria-label="Buscar en StreamHub" placeholder="Buscar películas, series o personas"
+               autocomplete="off" autocorrect="off" spellcheck="false"
+               maxlength="100" value="@text" @oninput="QueryChangedAsync" @onfocus="ShowHistory" />
+        <button type="button" class="voice-search" data-nav data-voice-search aria-label="Dictar búsqueda" hidden>Voz</button>
+        <button type="submit" data-nav aria-label="Buscar" title="Buscar">⌕</button>
+    </form>
+    <span class="visually-hidden" role="status" data-voice-status></span>
+    @if (showHistory && suggestions.Count > 0)
+    {
+        <section class="search-recent" aria-label="Sugerencias de búsqueda">
+            <ul>
+                @foreach (var item in suggestions)
+                {
+                    <li><button type="button" data-nav @onclick="() => OpenSuggestionAsync(item)">
+                        @item.DisplayTitle <small>· @(item.MediaType == "tv" ? "Serie" : "Película")</small>
+                    </button></li>
+                }
+            </ul>
+        </section>
+    }
+    else if (showHistory && text.Trim().Length < 2 && recent.Count > 0)
+    {
+        <section class="search-recent" aria-label="Búsquedas recientes">
+            <div class="search-recent__heading">
+                <strong>Búsquedas recientes</strong>
+                <button type="button" data-nav @onclick="ClearAsync">Borrar historial</button>
+            </div>
+            <ul>
+                @foreach (var term in recent)
+                {
+                    <li><button type="button" data-nav @onclick="() => OpenAsync(term)">@term</button></li>
+                }
+            </ul>
+        </section>
+    }
+</div>
+
+@code {
+    private string text = "";
+    private List<string> recent = [];
+    private bool showHistory;
+    private int? loadedProfile;
+    private bool disposed;
+    private CancellationTokenSource? suggestionRequest;
+    private List<MediaSummary> suggestions = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        Active.Changed += ProfileChanged;
+        Nav.LocationChanged += LocationChanged;
+        SyncQuery(Nav.Uri);
+        await Active.EnsureLoadedAsync();
+        await LoadHistoryAsync();
+    }
+
+    private static string Key(int id) => $"streamhub.searchHistory.{id}";
+
+    private async Task LoadHistoryAsync()
+    {
+        var id = Active.Current?.Id;
+        loadedProfile = id;
+        recent = [];
+        if (id is null) return;
+        try
+        {
+            var result = await Storage.GetAsync<List<string>>(Key(id.Value));
+            if (!disposed && loadedProfile == id && result.Success && result.Value is not null)
+                recent = result.Value.Take(8).ToList();
+        }
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or
+            System.Text.Json.JsonException or FormatException or JSDisconnectedException)
+        {
+            // La búsqueda sigue disponible si el historial se ha corrompido o se cierra el circuito.
+        }
+    }
+
+    private void ShowHistory() => showHistory = true;
+    private void HandleKeys(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape") showHistory = false;
+    }
+
+    private async Task QueryChangedAsync(ChangeEventArgs args)
+    {
+        text = args.Value?.ToString() ?? "";
+        showHistory = true;
+        suggestions = [];
+        suggestionRequest?.Cancel();
+        var term = text.Trim();
+        if (term.Length is < 2 or > 100 || loadedProfile is null) return;
+        using var pending = new CancellationTokenSource();
+        suggestionRequest = pending;
+        try
+        {
+            await Task.Delay(325, pending.Token);
+            var page = await Tmdb.SearchMultiAsync(term, Active.Language, 1, pending.Token);
+            if (suggestionRequest == pending && !pending.IsCancellationRequested && !disposed)
+                suggestions = page.Results.Where(item => item.MediaType is "movie" or "tv").Take(6).ToList();
+        }
+        catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
+        catch (TmdbException) { }
+        finally { if (suggestionRequest == pending) suggestionRequest = null; }
+    }
+
+    private Task OpenSuggestionAsync(MediaSummary item) =>
+        OpenAsync(item.DisplayTitle, item.MediaType == "tv" ? $"/serie/{item.Id}" : $"/pelicula/{item.Id}");
+
+    private Task SubmitAsync() => OpenAsync(text);
+
+    private async Task OpenAsync(string term, string? destination = null)
+    {
+        term = term.Trim();
+        if (term.Length is 0 or > 100) return;
+        showHistory = false;
+        text = term;
+        if (loadedProfile is { } id && Active.Current?.Id == id)
+        {
+            recent = RecentSearches(term, recent);
+            try { await Storage.SetAsync(Key(id), recent); }
+            catch (JSDisconnectedException) { return; }
+        }
+        Nav.NavigateTo(destination ?? "/buscar?q=" + Uri.EscapeDataString(term));
+    }
+
+    internal static List<string> RecentSearches(string latest, IEnumerable<string> previous) =>
+        previous.Prepend(latest).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList();
+
+    private async Task ClearAsync()
+    {
+        recent = [];
+        showHistory = false;
+        if (loadedProfile is { } id && Active.Current?.Id == id)
+        {
+            try { await Storage.DeleteAsync(Key(id)); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+
+    private void LocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs args) =>
+        _ = InvokeAsync(() => { showHistory = false; SyncQuery(args.Location); StateHasChanged(); });
+
+    private void SyncQuery(string url)
+    {
+        var location = new Uri(url);
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(location.Query);
+        text = location.AbsolutePath == "/buscar" && query.TryGetValue("q", out var value) ? value.ToString() : "";
+    }
+
+    private void ProfileChanged() => _ = InvokeAsync(async () =>
+    {
+        await LoadHistoryAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        disposed = true;
+        suggestionRequest?.Cancel();
+        Active.Changed -= ProfileChanged;
+        Nav.LocationChanged -= LocationChanged;
+    }
+}

@@ -1,0 +1,26 @@
+@page "/favoritos"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject ILibraryService Library
+@inject IMediaLookupService Lookup
+
+<PageTitle>Favoritos · StreamHub</PageTitle>
+<h1>Favoritos</h1>
+
+@if (!Ready) { <p>Cargando…</p> }
+else if (Error is not null) { <ErrorState Message="@Error" OnRetry="ReloadAsync" /> }
+else if (items.Count == 0) { <p>Todavía no tienes favoritos.</p> }
+else
+{
+    <div class="rejilla">
+        @foreach (var m in items) { <MediaCard Media="m" MediaType="@m.MediaType" /> }
+    </div>
+}
+
+@code {
+    private List<MediaSummary> items = [];
+    protected override bool RefreshOnLibrarySync => true;
+
+    protected override async Task LoadAsync(CancellationToken ct) =>
+        items = await Lookup.GetSummariesAsync(await Library.GetFavoritesAsync(Profile!.Id, ct), Active.Language, 100, ct);
+}

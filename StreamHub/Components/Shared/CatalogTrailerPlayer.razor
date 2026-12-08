@@ -1,0 +1,49 @@
+@implements IDisposable
+@inject ITmdbClient Tmdb
+
+<h2>Tráiler</h2>
+@if (trailerKey is not null && playing)
+{
+    <div class="video">
+        <iframe src="@($"https://www.youtube-nocookie.com/embed/{trailerKey}?autoplay=1&playsinline=1")"
+                title="Tráiler" referrerpolicy="strict-origin-when-cross-origin"
+                allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+    </div>
+}
+else if (trailerKey is not null)
+{
+    <button class="btn-tv" type="button" data-nav @onclick="() => playing = true">Reproducir tráiler</button>
+}
+else
+{
+    <p role="status">@status</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Kind { get; set; } = "";
+    [Parameter, EditorRequired] public int Id { get; set; }
+    [Parameter] public string? Language { get; set; }
+
+    private readonly CancellationTokenSource lifetime = new();
+    private string? trailerKey;
+    private bool playing;
+    private string status = "Buscando tráiler…";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var ct = lifetime.Token;
+        try
+        {
+            trailerKey = await CatalogTrailer.FindKeyAsync(Kind, Id, Language, Tmdb, ct);
+            status = "No hay un tráiler disponible.";
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (TmdbException) { status = "No se pudo consultar el tráiler. Vuelve a abrir Más información para reintentar."; }
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

@@ -74,8 +74,8 @@ public sealed partial class Main
     private int StatsMovies => State.Recent.Count(item => item.Title.Type == "movie" && item.Percent >= 100);
     private int StatsSeries => State.Recent.Where(item => item.Title.Type == "tv" && item.Percent >= 100).Select(item => item.Title.Id).Distinct().Count();
     private int StatsEpisodes => State.Recent.Count(item => item.Title.Type == "tv" && item.Percent >= 100);
-    private string StatsTime => State.Data.Statistics.TryGetValue(State.Profile.Id, out var stats) && stats.EffectiveSeconds > 0
-        ? $"{stats.EffectiveSeconds / 3600:0.#} h" : "—";
+    private string StatsTime => State.ProfileStatistics.EffectiveSeconds is var seconds && seconds > 0
+        ? $"{seconds / 3600:0.#} h" : "—";
 
     private Task NavigateAsync(string target)
     {
@@ -126,12 +126,21 @@ public sealed partial class Main
     private void OnDirectError() => notice = "No se pudo reproducir esta fuente. Elige otro servidor.";
     private async Task ChooseSubtitleAsync(ChangeEventArgs args)
     {
-        if (args.Value?.ToString() is not ("es" or "en" or "off") || detail is null) return;
-        preferredSubtitle = args.Value!.ToString()!;
+        var selected = args.Value?.ToString();
+        if (selected is not ("es" or "en" or "off") || detail is null) return;
+        var revision = ++subtitleRevision;
+        subtitleLookup?.Cancel();
+        var playback = session;
+        preferredSubtitle = selected;
+        subtitles = [];
+        if (selected == "off") notice = null;
         var key = $"{State.Profile.Id}:{detailType}:{detail.Id}";
-        await State.ChangeAsync(data => data.PlaybackPreferences[key] = new(source?.SourceId, preferredAudio, preferredSubtitle, subtitleOffset));
-        if (preferredSubtitle == "off") subtitles = [];
-        else await LoadSubtitlesAsync();
+        var sourceId = source?.SourceId;
+        var audio = preferredAudio;
+        var offset = subtitleOffset;
+        await State.ChangeAsync(data => data.PlaybackPreferences[key] = new(sourceId, audio, selected, offset));
+        if (selected != "off" && revision == subtitleRevision && playback == session)
+            await LoadSubtitlesAsync(revision, playback, selected);
     }
 
     internal static string? Art(string? path, string size = "w342") =>
@@ -218,11 +227,11 @@ public sealed partial class Main
     private async Task LoadCalendarAsync(CancellationToken ct)
     {
         var language = State.Profile.Language;
-        var titles = State.Recent.Select(item => item.Title).Concat(State.List)
-            .Where(item => item.Type == "tv").DistinctBy(item => item.Id).Take(20).ToArray();
-        var details = await Task.WhenAll(titles.Select(async title =>
-            await OptionalAsync(() => Catalog.GetDetailAsync("tv", title.Id, language, ct))));
-        if (ct.IsCancellationRequested) return;
+        var profile = State.Profile.Id;
+        var titles = State.FollowedSeries().Take(20).ToArray();
+        var details = await Task.WhenAll(titles.Select(async id =>
+            await OptionalAsync(() => Catalog.GetDetailAsync("tv", id, language, ct))));
+        if (ct.IsCancellationRequested || State.Profile.Id != profile) return;
         upcoming = [.. details.Where(item => item?.NextEpisodeToAir is { } ep &&
             DateOnly.TryParse(ep.AirDate, out var date) && date >= DateOnly.FromDateTime(DateTime.Today))
             .OrderBy(item => item!.NextEpisodeToAir!.AirDate, StringComparer.Ordinal)
@@ -255,12 +264,6 @@ public sealed partial class Main
         if (!string.IsNullOrWhiteSpace(search)) await SearchAsync();
     }
 
-    private async Task SearchInputAsync(ChangeEventArgs change)
-    {
-        search = change.Value?.ToString() ?? "";
-        await SearchAsync();
-    }
-
     private async Task SearchAsync()
     {
         var ct = Start();
@@ -282,7 +285,11 @@ public sealed partial class Main
         finally { if (!ct.IsCancellationRequested) searching = false; }
     }
 
-    private Task ClearSearchAsync() => SearchInputAsync(new ChangeEventArgs { Value = "" });
+    private Task ClearSearchAsync()
+    {
+        search = "";
+        return SearchAsync();
+    }
 
     private async Task SearchHistoryAsync(string query)
     {
@@ -366,10 +373,6 @@ public sealed partial class Main
         catch (Exception ex) when (ex is TmdbException or OperationCanceledException) { return null; }
     }
 
-    private bool ShowSection(string id) => State.Data.Experience.GetValueOrDefault(State.Profile.Id)?.Sections?.Any(item =>
-        item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out var key) && key.GetString() == id &&
-        item.TryGetProperty("visible", out var visible) && visible.ValueKind == JsonValueKind.False) != true;
-
     private LocalPlayback? Position(LocalTitle title, int? season = null, int? episode = null) =>
         State.Recent.FirstOrDefault(item => item.Title.Id == title.Id && item.Title.Type == title.Type &&
             item.Season == season && item.Episode == episode);
@@ -388,9 +391,12 @@ public sealed partial class Main
     private Task MarkAsync(LocalTitle title, int? currentSeason, int? currentEpisode, bool watched) => State.ChangeAsync(data =>
     {
         if (!data.History.TryGetValue(data.ProfileId, out var history)) data.History[data.ProfileId] = history = [];
-        history.RemoveAll(item => item.Title.Id == title.Id && item.Title.Type == title.Type &&
+        var index = history.FindIndex(item => item.Title.Id == title.Id && item.Title.Type == title.Type &&
             item.Season == currentSeason && item.Episode == currentEpisode);
-        history.Insert(0, new(title, currentSeason, currentEpisode, 0, watched ? 100 : 0, DateTimeOffset.UtcNow));
+        var now = DateTimeOffset.UtcNow;
+        var reset = watched ? (index < 0 ? null : history[index].LastReset) : now;
+        if (index >= 0) history.RemoveAt(index);
+        history.Insert(0, new(title, currentSeason, currentEpisode, 0, watched ? 100 : 0, now, ResetAt: reset));
     });
 
     private async Task MarkSeasonAsync(LocalTitle title)
@@ -401,9 +407,13 @@ public sealed partial class Main
         await State.ChangeAsync(data =>
         {
             if (!data.History.TryGetValue(data.ProfileId, out var history)) data.History[data.ProfileId] = history = [];
+            var previous = history.Where(item => item.Title.Id == title.Id && item.Title.Type == "tv" &&
+                item.Season == currentSeason && item.Episode is { } number && aired.Contains(number))
+                .ToDictionary(item => item.Episode!.Value);
             history.RemoveAll(item => item.Title.Id == title.Id && item.Title.Type == "tv" &&
-                item.Season == currentSeason && item.Episode is { } number && aired.Contains(number));
-            history.InsertRange(0, aired.Select(number => new LocalPlayback(title, currentSeason, number, 0, 100, DateTimeOffset.UtcNow)));
+                item.Season == currentSeason && item.Episode is { } number && previous.ContainsKey(number));
+            history.InsertRange(0, aired.Select(number => new LocalPlayback(title, currentSeason, number, 0, 100,
+                DateTimeOffset.UtcNow, ResetAt: previous.GetValueOrDefault(number)?.LastReset)));
         });
     }
 
@@ -431,12 +441,12 @@ public sealed partial class Main
     private async Task CountDownAsync(string playing)
     {
         CancelCountdown();
-        if (detailType != "tv" || !AutoNext) return;
+        if (detailType != "tv" || playbackAutoNextSeconds == 0) return;
         using var timer = new CancellationTokenSource();
         countdown = timer;
         try
         {
-            for (var i = 5; i > 0; i--)
+            for (var i = playbackAutoNextSeconds; i > 0; i--)
             {
                 if (playing != session || view != "detail") return;
                 countdownSeconds = i;
@@ -457,8 +467,19 @@ public sealed partial class Main
         }
     }
 
-    private bool AutoNext => State.Data.AutoNext.GetValueOrDefault(State.Profile.Id, true);
-    private Task ChangeAutoNextAsync(ChangeEventArgs e) => State.ChangeAsync(data => data.AutoNext[data.ProfileId] = e.Value is true);
+    private int AutoNext => State.AutoNextPreference(State.Profile.Id) ?? 5;
+
+    private Task ChangeAutoNextAsync(ChangeEventArgs args)
+    {
+        if (!int.TryParse(args.Value?.ToString(), out var delay) || !SyncExperience.ValidAutoNext(delay))
+            return Task.CompletedTask;
+        var id = State.Profile.Id;
+        return State.ChangeAsync(data =>
+        {
+            data.Experience[id] = (data.Experience.GetValueOrDefault(id) ?? new()) with { AutoNextSeconds = delay };
+        });
+    }
+
     private bool ReducedMotion => State.Data.ReducedMotion.Contains(State.Profile.Id);
     private Task ReduceMotionAsync(ChangeEventArgs e) => State.ChangeAsync(data =>
     {

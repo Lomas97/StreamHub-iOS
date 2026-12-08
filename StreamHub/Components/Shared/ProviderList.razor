@@ -1,0 +1,36 @@
+@if (Providers is null || (Providers.Flatrate is null && Providers.Rent is null && Providers.Buy is null))
+{
+    <p>No hay información de disponibilidad para tu región.</p>
+}
+else
+{
+    @Section("Suscripción", Providers.Flatrate)
+    @Section("Alquiler", Providers.Rent)
+    @Section("Compra", Providers.Buy)
+}
+
+@code {
+    [Parameter] public RegionProviders? Providers { get; set; }
+
+    private RenderFragment Section(string title, List<WatchProvider>? list) => builder =>
+    {
+        if (list is null || list.Count == 0) return;
+        builder.OpenElement(0, "p");
+        builder.AddContent(1, $"{title}: ");
+        if (!string.IsNullOrEmpty(Providers?.Link))
+        {
+            builder.OpenElement(2, "a");
+            builder.AddAttribute(3, "data-nav", true);
+            builder.AddAttribute(4, "href", Providers.Link);
+            builder.AddAttribute(5, "target", "_blank");
+            builder.AddAttribute(6, "rel", "noopener noreferrer");
+            builder.AddContent(7, string.Join(", ", list.Select(p => p.ProviderName)));
+            builder.CloseElement();
+        }
+        else
+        {
+            builder.AddContent(8, string.Join(", ", list.Select(p => p.ProviderName)));
+        }
+        builder.CloseElement();
+    };
+}

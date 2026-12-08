@@ -9,6 +9,7 @@ internal sealed record LanPairingCode(Uri Address, string Fingerprint, string Cr
 {
     public const int PersonalPort = 5443;
     public const int FriendsPort = 5444;
+    public const string PcCookie = "__Host-StreamHub-PC";
 
     public override string ToString() => $"streamhub-lan:1|{Address.AbsoluteUri}|{Fingerprint}|{Credential}";
 

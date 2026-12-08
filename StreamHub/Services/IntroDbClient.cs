@@ -5,7 +5,7 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace StreamHub.Services;
 
-public sealed class IntroDbClient(HttpClient http, IMemoryCache cache)
+public sealed class IntroDbClient(HttpClient http, IMemoryCache cache, RemoteConfiguration? remote = null)
 {
     public async Task<PlaybackSegment[]> FindAsync(string? imdbId, string mediaType, SourceEpisode? episode, CancellationToken ct)
     {
@@ -17,12 +17,18 @@ public sealed class IntroDbClient(HttpClient http, IMemoryCache cache)
             parameters = FormattableString.Invariant($"season={episode.Season}&episode={episode.Number}");
         else return [];
 
-        var key = $"introdb:{imdbId}:{parameters}";
+        var policy = remote?.For("introdb");
+        if (policy is not null && !remote!.IsAvailable(policy, enabledByDefault: true, userEnabled: null)) return [];
+        var endpoint = policy?.Endpoint ?? RemoteServiceEndpoints.IntroDbSegments;
+        var key = $"introdb:{endpoint}:{imdbId}:{parameters}";
         if (cache.TryGetValue(key, out PlaybackSegment[]? cached) && cached is not null) return cached;
-        using var response = await http.GetAsync($"https://api.introdb.app/segments?imdb_id={imdbId}&{parameters}", ct);
+        using var timeout = policy is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (policy is not null) timeout!.CancelAfter(TimeSpan.FromSeconds(policy.TimeoutSeconds));
+        var requestToken = timeout?.Token ?? ct;
+        using var response = await http.GetAsync($"{endpoint}?imdb_id={imdbId}&{parameters}", requestToken);
         if (response.StatusCode == HttpStatusCode.NotFound) return [];
         response.EnsureSuccessStatusCode();
-        var data = await response.Content.ReadFromJsonAsync<SegmentResponse>(cancellationToken: ct);
+        var data = await response.Content.ReadFromJsonAsync<SegmentResponse>(cancellationToken: requestToken);
         if (data is null || data.ImdbId != imdbId || data.MediaType != mediaType ||
             (episode is not null && (data.Season != episode.Season || data.Episode != episode.Number))) return [];
 

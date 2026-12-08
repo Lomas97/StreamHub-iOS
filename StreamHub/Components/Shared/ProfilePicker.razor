@@ -1,0 +1,160 @@
+@if (Editing is null)
+{
+    <div class="perfiles">
+        @foreach (var p in Profiles)
+        {
+            <div class="perfil">
+                <button type="button" class="tarjeta" data-nav @onclick="() => OnSelect.InvokeAsync(p)">
+                    @if (AvatarStore.Url(p.AvatarImage) is { } img)
+                    {
+                        <img class="avatar" src="@img" alt="" />
+                    }
+                    else
+                    {
+                        <span class="avatar" style="background:@Color(p.AvatarKey)">@Initial(p.Name)</span>
+                    }
+                    <span class="nombre">@p.Name</span>
+                </button>
+                @if (CanEdit?.Invoke(p) != false)
+                {
+                    <div class="acciones">
+                        <button type="button" class="btn-tv" data-nav @onclick="() => Edit(p)">Editar</button>
+                    </div>
+                }
+            </div>
+        }
+        @if (CanCreate && Profiles.Count < IProfileService.MaxProfiles)
+        {
+            <div class="perfil">
+                <button type="button" class="tarjeta nuevo" data-nav @onclick="New">
+                    <span class="avatar">+</span>
+                    <span class="nombre">Añadir perfil</span>
+                </button>
+            </div>
+        }
+    </div>
+}
+else
+{
+    <EditForm Model="Editing" OnValidSubmit="Save" class="formulario">
+        <h2>@(Editing.Id == 0 ? "Nuevo perfil" : "Editar perfil")</h2>
+        <label>Nombre
+            <InputText class="campo" data-nav @bind-Value="Editing.Name" maxlength="50" />
+        </label>
+        <label>Idioma preferido de reproducción
+            <select class="campo" data-nav @bind="Editing.PreferredPlaybackLanguage" required>
+                <option value="es-ES">Castellano</option>
+                <option value="en-US">VOSE</option>
+                <option value="es-MX">Latino</option>
+            </select>
+        </label>
+        <label>Avatar
+            <select class="campo" data-nav @bind="Editing.AvatarKey">
+                @foreach (var k in Avatars)
+                {
+                    <option value="@k">@k</option>
+                }
+            </select>
+        </label>
+        <label>Foto propia (PNG, JPG o WEBP, máx. 2 MB)
+            <InputFile class="campo" data-nav accept=".png,.jpg,.jpeg,.webp" OnChange="Upload" />
+        </label>
+        @if (AvatarStore.Url(Editing.AvatarImage) is { } preview)
+        {
+            <img class="avatar" src="@preview" alt="Foto actual" />
+            <button type="button" class="btn-tv" data-nav @onclick="RemovePhoto">Quitar foto</button>
+        }
+        @if (!string.IsNullOrEmpty(localError)) { <p class="error">@localError</p> }
+        <div class="acciones">
+            <button type="submit" class="btn-tv primario" data-nav>Guardar</button>
+            <button type="button" class="btn-tv" data-nav @onclick="Cancel">Cancelar</button>
+            @if (Editing.Id != 0)
+            {
+                @if (confirmDeletion)
+                {
+                    <p role="status">Se eliminarán el perfil y sus datos. Esta acción es permanente.</p>
+                    <button type="button" class="btn-tv peligro" data-nav @onclick="Delete">Confirmar eliminación</button>
+                    <button type="button" class="btn-tv sutil" data-nav @onclick="() => confirmDeletion = false">Conservar perfil</button>
+                }
+                else
+                {
+                    <button type="button" class="btn-tv peligro" data-nav @onclick="() => confirmDeletion = true">Borrar perfil</button>
+                }
+            }
+        </div>
+    </EditForm>
+}
+
+@code {
+    private static readonly string[] Avatars = ["avatar1", "avatar2", "avatar3", "avatar4", "avatar5"];
+    private static readonly string[] Colors = ["#e50914", "#1f80e0", "#2ea043", "#a371f7", "#f0883e"];
+
+    [Parameter] public Func<Profile, bool>? CanEdit { get; set; }
+    [Parameter] public bool CanCreate { get; set; } = true;
+    [Parameter] public List<Profile> Profiles { get; set; } = [];
+    [Parameter] public EventCallback<Profile> OnSelect { get; set; }
+    [Parameter] public Func<Profile, Task<string?>>? OnSave { get; set; }
+    [Parameter] public EventCallback<Profile> OnDelete { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Inject] private AvatarStore Store { get; set; } = default!;
+    private string? localError;
+    private bool confirmDeletion;
+
+    private Profile? Editing;
+
+    private static string Initial(string name) => string.IsNullOrEmpty(name) ? "?" : name[..1].ToUpperInvariant();
+    private static string Color(string key)
+    {
+        var i = Array.IndexOf(Avatars, key);
+        return Colors[i < 0 ? 0 : i];
+    }
+
+    private void New()
+    {
+        confirmDeletion = false;
+        Editing = new Profile { AvatarKey = Avatars[Profiles.Count % Avatars.Length], PreferredPlaybackLanguage = "en-US" };
+    }
+    private void Edit(Profile p)
+    {
+        confirmDeletion = false;
+        Editing = new Profile
+        {
+            Id = p.Id, Name = p.Name, AvatarKey = p.AvatarKey, AvatarImage = p.AvatarImage,
+            Language = p.Language, Region = p.Region, PreferredPlaybackLanguage = p.PreferredPlaybackLanguage ?? "en-US"
+        };
+    }
+    private void Cancel()
+    {
+        confirmDeletion = false;
+        Editing = null;
+    }
+
+    private async Task Upload(InputFileChangeEventArgs e)
+    {
+        localError = null;
+        try
+        {
+            Editing!.AvatarImage = await Store.SaveAsync(e.File);
+        }
+        catch (Exception ex)
+        {
+            localError = ex is IOException ? "La imagen supera 2 MB." : ex.Message;
+        }
+    }
+
+    private void RemovePhoto() => Editing!.AvatarImage = null;
+
+    private async Task Save()
+    {
+        if (Editing is null || OnSave is null) return;
+        localError = await OnSave(Editing);
+        if (localError is null) Editing = null;
+    }
+
+    private async Task Delete()
+    {
+        if (!confirmDeletion || Editing is null) return;
+        await OnDelete.InvokeAsync(Editing);
+        Editing = null;
+    }
+}

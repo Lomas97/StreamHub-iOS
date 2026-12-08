@@ -1,0 +1,155 @@
+@page "/inicializacion"
+@attribute [ExcludeFromInteractiveRouting]
+@layout SetupLayout
+@inject SetupConfiguration Setup
+
+<PageTitle>Inicialización · StreamHub</PageTitle>
+
+<main class="setup">
+    <header class="setup-heading">
+        <img src="/streamhub.svg" alt="" width="48" height="48" />
+        <h1>Inicialización de StreamHub</h1>
+        @if (Preview)
+        {
+            <p class="setup-note">Vista previa. Puedes recorrer los pasos sin cambiar tu configuración.</p>
+        }
+        else
+        {
+            <p>Configura el catálogo y, si quieres, los subtítulos automáticos.</p>
+            <a class="btn-tv sutil" href="/ajustes/servidor" data-enhance-nav="false">Restaurar una copia principal</a>
+        }
+    </header>
+
+    <ol class="setup-steps" aria-label="Pasos de inicialización">
+        @for (var index = 0; index < Steps.Length; index++)
+        {
+            var number = index + 1;
+            <li aria-current="@(number == Step ? "step" : null)">
+                <span class="setup-number">@number</span><span>@Steps[index]</span>
+            </li>
+        }
+    </ol>
+
+    <section class="setup-card" aria-labelledby="step-title">
+        @if (ErrorText is { } message && !Preview)
+        {
+            <p class="setup-error" role="alert">@message</p>
+        }
+        @switch (Step)
+        {
+            case 1:
+                <h2 id="step-title">Catálogo de películas y series</h2>
+                @if (Setup.HasCatalog && !Preview)
+                {
+                    <p>El catálogo ya está configurado.</p>
+                    <a class="btn-tv primario" data-nav href="@StepLink(2)">Continuar</a>
+                }
+                else
+                {
+                    <p>El token de lectura de la API de TMDB es obligatorio para cargar el catálogo. StreamHub comprobará el token antes de habilitar el siguiente paso.</p>
+                    <form method="post" action="/inicializacion/guardar">
+                        <AntiforgeryToken />
+                        <input type="hidden" name="paso" value="1" />
+                        <label for="tmdb-token">Token de lectura de TMDB</label>
+                        <input id="tmdb-token" data-nav class="campo" name="clave" type="password" autocomplete="off" required disabled="@Preview" />
+                        @if (Preview)
+                        {
+                            <a class="btn-tv primario" data-nav href="@StepLink(2)">Ver el siguiente paso de la demo</a>
+                        }
+                        else
+                        {
+                            <button class="btn-tv primario" data-nav type="submit">Comprobar y continuar</button>
+                        }
+                    </form>
+                }
+                break;
+            case 2:
+                <h2 id="step-title">Subtítulos automáticos</h2>
+                <p>Puedes conectar uno o ambos servicios. Si saltas este paso, podrás configurarlos más adelante desde Ajustes.</p>
+                @if (Saved && !Preview)
+                {
+                    <p role="status">Configuración guardada.</p>
+                }
+                <div class="setup-services">
+                    @foreach (var service in Services)
+                    {
+                        <form method="post" action="/inicializacion/guardar">
+                            <AntiforgeryToken />
+                            <input type="hidden" name="paso" value="2" />
+                            <input type="hidden" name="servicio" value="@service.Id" />
+                            <h3>@service.Name</h3>
+                            @if (!Preview && (service.Id == "subdl" ? Setup.HasSubDl : Setup.HasOpenSubtitles))
+                            {
+                                <p>Configurado</p>
+                            }
+                            else
+                            {
+                                <label for="@service.Id">Clave API</label>
+                                <input id="@service.Id" data-nav class="campo" name="clave" type="password" autocomplete="off" required disabled="@Preview" />
+                                @if (service.Id == "opensubtitles")
+                                {
+                                    <label for="subtitle-user">Usuario</label>
+                                    <input id="subtitle-user" data-nav class="campo" name="usuario" autocomplete="off" required disabled="@Preview" />
+                                    <label for="subtitle-password">Contraseña</label>
+                                    <input id="subtitle-password" data-nav class="campo" name="contrasena" type="password" autocomplete="new-password" required disabled="@Preview" />
+                                }
+                                <button class="btn-tv" data-nav type="submit" disabled="@Preview">Guardar @service.Name</button>
+                            }
+                        </form>
+                    }
+                </div>
+                <div class="setup-actions">
+                    <a class="btn-tv" data-nav href="@StepLink(1)">Atrás</a>
+                    <a class="btn-tv primario" data-nav href="@StepLink(3)">Continuar</a>
+                    <a class="btn-tv sutil" data-nav href="@StepLink(3)">Saltar subtítulos</a>
+                </div>
+                break;
+            case 3:
+                <h2 id="step-title">Cuenta de HDFull TV</h2>
+                <p>Vincula tu cuenta de HDFull TV al perfil con el que quieras usarla. Si aún no tienes un perfil, podrás crearlo antes de vincular la cuenta.</p>
+                <p>Si prefieres saltar este paso, podrás hacerlo más adelante desde Ajustes → Cuenta de HDFull.</p>
+                <div class="setup-actions">
+                    <a class="btn-tv" data-nav href="@StepLink(2)">Atrás</a>
+                    <a class="btn-tv primario" data-nav href="@(Preview ? StepLink(4) : "/ajustes/hdfull?desdeInicializacion=true")">Continuar</a>
+                    <a class="btn-tv sutil" data-nav href="@StepLink(4)">Saltar HDFull TV</a>
+                </div>
+                break;
+            case 4:
+                <h2 id="step-title">Todo listo para empezar</h2>
+                <p>Puedes volver a los pasos opcionales desde Ajustes cuando quieras.</p>
+                <div class="setup-actions">
+                    <a class="btn-tv" data-nav href="@StepLink(3)">Atrás</a>
+                    <a class="btn-tv primario" data-nav href="@(Preview ? "/ajustes" : "/")">@(Preview ? "Volver a Ajustes" : "Abrir StreamHub")</a>
+                </div>
+                break;
+        }
+    </section>
+
+    @if (Preview && Step < Steps.Length)
+    {
+        <a class="setup-exit" data-nav href="/ajustes">Volver a Ajustes</a>
+        <a class="setup-exit" data-nav href="/inicializacion?paso=1">Abrir configuración real</a>
+    }
+</main>
+
+@code {
+    private static readonly string[] Steps = ["Catálogo", "Subtítulos", "HDFull TV", "Empezar"];
+    private static readonly (string Id, string Name)[] Services = [("subdl", "SubDL"), ("opensubtitles", "OpenSubtitles")];
+
+    [SupplyParameterFromQuery(Name = "paso")] public int? RequestedStep { get; set; }
+    [SupplyParameterFromQuery(Name = "vista")] public string? View { get; set; }
+    [SupplyParameterFromQuery(Name = "error")] public string? ErrorCode { get; set; }
+    [SupplyParameterFromQuery(Name = "guardado")] public bool Saved { get; set; }
+
+    private bool Preview => View == "demo";
+    private int Step => Preview || Setup.HasCatalog ? Math.Clamp(RequestedStep ?? (Preview ? 1 : 2), 1, Steps.Length) : 1;
+    private string StepLink(int step) => $"/inicializacion?paso={step}" + (Preview ? "&vista=demo" : "");
+    private string? ErrorText => ErrorCode switch
+    {
+        "clave" => "TMDB rechazó el token. Comprueba que has copiado el token de lectura completo.",
+        "conexion" => "No se pudo comprobar el token con TMDB. Vuelve a intentarlo.",
+        "datos" => "Revisa los campos antes de guardar.",
+        "guardar" => "StreamHub no pudo escribir la configuración local.",
+        _ => null
+    };
+}

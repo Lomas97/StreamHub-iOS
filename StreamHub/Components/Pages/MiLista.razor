@@ -1,0 +1,149 @@
+﻿@page "/mi-lista"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject ILibraryService Library
+@inject IMediaLookupService Lookup
+@inject IProgressService Progress
+@inject ITmdbClient Tmdb
+@inject WatchlistCardState WatchlistCards
+
+<PageTitle>Mi lista · StreamHub</PageTitle>
+<header class="watchlist-heading">
+    <h1>Mi lista</h1>
+    <nav aria-label="Apartados de Mi lista">
+        @if (Ready && Error is null && pending.Count + watched.Count > 0)
+        {
+            <a class="btn-tv sutil" data-nav href="/mi-lista#watchlist-movie">Películas</a>
+            <a class="btn-tv sutil" data-nav href="/mi-lista#watchlist-tv">Series</a>
+        }
+        <a class="btn-tv sutil" data-nav href="/listas">Listas personalizadas</a>
+    </nav>
+</header>
+
+@if (!Ready) { <p>Cargando…</p> }
+else if (Error is not null) { <ErrorState Message="@Error" OnRetry="ReloadAsync" /> }
+else if (pending.Count + watched.Count == 0) { <p>Todavía no has añadido nada a tu lista.</p> }
+else
+{
+    @foreach (var (type, heading) in new[] { ("movie", "Películas"), ("tv", "Series") })
+    {
+        <section class="watchlist-section" aria-labelledby="@($"watchlist-{type}")">
+            <h2 id="@($"watchlist-{type}")">@heading</h2>
+            @foreach (var (section, label, complete) in new[] { (pending, "Por ver", false), (watched, "Ya vistas", true) })
+            {
+                var cards = section.Where(item => (item.MediaType ?? "movie") == type).ToArray();
+                <details class="watchlist-group" @key="(type, complete)" open="@(!complete)">
+                    <summary data-nav>
+                        <span>@label</span>
+                        <span class="watchlist-count">@cards.Length</span>
+                    </summary>
+                    @if (cards.Length == 0)
+                    {
+                        <p class="watchlist-empty">Todavía no hay títulos en este apartado.</p>
+                    }
+                    else
+                    {
+                        <div class="rejilla">
+                            @foreach (var item in cards)
+                            {
+                                <MediaCard @key="(type, item.Id)" Media="item" MediaType="@type"
+                                           Viewed="@complete" Subtitle="@(type == "tv" ? EpisodeSummary(item.Id) : null)" />
+                            }
+                        </div>
+                    }
+                </details>
+            }
+        </section>
+    }
+}
+
+@code {
+    private List<MediaSummary> pending = [];
+    private List<MediaSummary> watched = [];
+    private Dictionary<int, int> watchedEpisodeCounts = [];
+
+    private string? EpisodeSummary(int seriesId)
+    {
+        var count = watchedEpisodeCounts.GetValueOrDefault(seriesId);
+        return count switch { 0 => null, 1 => "1 episodio visto", _ => $"{count} episodios vistos" };
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        WatchlistCards.Changed += OnWatchlistChanged;
+        WatchlistCards.ViewedChanged += OnViewedChanged;
+        await base.OnInitializedAsync();
+    }
+
+    protected override bool RefreshOnLibrarySync => true;
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        var id = Profile!.Id;
+        var entries = await Library.GetWatchlistAsync(id, ct);
+        var lookup = Lookup.GetSummariesAsync(entries, Active.Language, entries.Count, ct);
+        var history = Progress.GetHistoryAsync(id, ct);
+        await Task.WhenAll(lookup, history);
+        var completed = (await history).Where(entry => entry.Watched)
+            .ToLookup(entry => (entry.MediaType, entry.TmdbId));
+        var items = await lookup;
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var finished = await Task.WhenAll(items.Select(async item =>
+        {
+            var saved = completed[(item.MediaType ?? "movie", item.Id)];
+            return item.MediaType != "tv" ? saved.Any() :
+                await SeriesFinishedAsync(item, saved, today, ct);
+        }));
+
+        pending = [];
+        watched = [];
+        watchedEpisodeCounts = completed.Where(group => group.Key.MediaType == "tv")
+            .ToDictionary(group => group.Key.TmdbId, group => group.Count());
+        for (var index = 0; index < items.Count; index++)
+            (finished[index] ? watched : pending).Add(items[index]);
+    }
+
+    private async Task<bool> SeriesFinishedAsync(MediaSummary item, IEnumerable<PlaybackHistoryEntry> completed,
+        DateOnly today, CancellationToken ct)
+    {
+        var episodes = completed.Select(entry => (entry.Season, entry.Episode)).ToHashSet();
+        if (episodes.Count == 0 || item is not MediaDetail { Seasons: { } seasons }) return false;
+
+        var hasAired = false;
+        foreach (var season in seasons.Where(season => season.SeasonNumber > 0 && season.EpisodeCount > 0))
+        {
+            SeasonDetail? detail;
+            try { detail = await Tmdb.GetSeasonAsync(item.Id, season.SeasonNumber, Active.Language, ct); }
+            catch (TmdbException) { return false; }
+            if (detail?.Episodes is not { Count: > 0 }) return false;
+            foreach (var episode in detail.Episodes)
+            {
+                if (!DateOnly.TryParse(episode.AirDate, out var airDate)) return false;
+                if (airDate > today) continue;
+                hasAired = true;
+                if (!episodes.Contains((season.SeasonNumber, episode.EpisodeNumber))) return false;
+            }
+        }
+        return hasAired;
+    }
+
+    private void OnWatchlistChanged(int profile, string type, int id, bool added)
+    {
+        if (profile != Profile?.Id || added) return;
+        pending.RemoveAll(item => item.MediaType == type && item.Id == id);
+        watched.RemoveAll(item => item.MediaType == type && item.Id == id);
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void OnViewedChanged(int profile, string type, int id)
+    {
+        if (profile == Profile?.Id) _ = InvokeAsync(ReloadAsync);
+    }
+
+    public override void Dispose()
+    {
+        WatchlistCards.Changed -= OnWatchlistChanged;
+        WatchlistCards.ViewedChanged -= OnViewedChanged;
+        base.Dispose();
+    }
+}

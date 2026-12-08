@@ -1,0 +1,145 @@
+@page "/pelicula/{Id:int}"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject ITmdbClient Tmdb
+@inject ILibraryService Library
+@inject WatchlistCardState WatchlistCards
+@inject IProgressService Progress
+@inject IMediaLookupService Lookup
+
+<PageTitle>@(detail?.DisplayTitle ?? "Película") · StreamHub</PageTitle>
+
+@if (!Ready) { <p>Cargando…</p> }
+else if (Error is not null) { <ErrorState Message="@Error" OnRetry="ReloadAsync" /> }
+else if (detail is null) { <p>No se encontró la película.</p> }
+else
+{
+    <InlinePlayback Query="@PlayQuery" ProfileId="Profile!.Id" ProfilePlaybackLanguage="@Profile.PreferredPlaybackLanguage" ShowInformation="showDetails" OnMoreInformation="ToggleDetailsAsync"
+                    OnEpisodeCompleted="() => percent = 100">
+        <HeaderContent><h1>@detail.DisplayTitle</h1></HeaderContent>
+    </InlinePlayback>
+    @if (showDetails)
+    {
+        @if (detailsError is not null)
+        {
+            <p role="status">@detailsError</p>
+        }
+        <section class="detalle" style="--bd:url('@backdrop')">
+            <div class="cabecera-detalle">
+                <p class="meta">
+                    @detail.DisplayDate?.Split('-')[0]
+                    @if (detail.Runtime is > 0) { <text> · @detail.Runtime min</text> }
+                    · ★ @detail.VoteAverage.ToString("0.0")
+                </p>
+                <p>@string.Join(" · ", detail.Genres.Select(g => g.Name))</p>
+                <p>@detail.Overview</p>
+                <div class="botones">
+                    @if (!string.IsNullOrEmpty(watchUrl))
+                    {
+                        <a class="btn-tv primario" data-nav href="@watchUrl" target="_blank" rel="noopener noreferrer">▶ @watchLabel</a>
+                    }
+                    <button type="button" class="btn-tv" data-nav @onclick="ToggleList">@(inList ? "✓ En mi lista" : "+ Mi lista")</button>
+                    <button type="button" class="btn-tv" data-nav @onclick="ToggleFav">@(isFav ? "♥ Favorito" : "♡ Favorito")</button>
+                    <button type="button" class="btn-tv" data-nav @onclick="ToggleWatched">@(percent >= 95 ? "Marcar no vista" : "Marcar como vista")</button>
+                </div>
+                @if (percent is > 0 and < 95) { <p>Progreso: @Math.Round(percent) %</p> }
+            </div>
+        </section>
+        <CatalogTrailerPlayer @key="(Id, Active.Language)" Kind="movie" Id="Id" Language="@Active.Language" />
+        <h2>Dónde verla (@Active.Region)</h2>
+        <ProviderList Providers="providers" />
+        <TitleExtras Media="detail" Kind="movie" Language="@Active.Language" />
+    }
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [SupplyParameterFromQuery(Name = "info")] public int? OpenInformation { get; set; }
+
+    private MediaDetail? detail;
+    private int loadedMovieId;
+    private bool showDetails;
+    private string? detailsError;
+    private SourceQuery PlayQuery => new(detail!.DisplayTitle, detail.OriginalTitle ?? detail.OriginalName,
+        detail.DisplayDate?.Split('-')[0], "movie", lang, detail.OriginalLanguage, Id, detail.ImdbId);
+    private string backdrop = string.Empty;
+    private string watchLabel = "Dónde ver";
+    private string? watchUrl;
+    private RegionProviders? providers;
+    private bool inList, isFav;
+    private double percent;
+    protected override bool RefreshOnLibrarySync => true;
+
+    [SupplyParameterFromQuery(Name = "language")] public string? PlaybackLanguage { get; set; }
+
+    private string lang => PlaybackLanguage is "es-ES" or "es-MX" or "en-US" ? PlaybackLanguage :
+        StreamHub.Services.PlaybackLanguage.Default(detail?.OriginalLanguage);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Ready) return;
+        if (loadedMovieId != Id)
+        {
+            showDetails = false;
+            detail = null;
+            await ReloadAsync();
+        }
+        else if (detail is not null && OpenInformation == 1 && !showDetails)
+            await ToggleDetailsAsync();
+    }
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        var movieId = Id;
+        loadedMovieId = movieId;
+        var result = await Tmdb.GetDetailAsync("movie", movieId, Active.Language == "en-US" ? "es-ES" : Active.Language, ct);
+        if (movieId != Id) return;
+        detail = result;
+        if (detail is not null && OpenInformation == 1 && !showDetails) await ToggleDetailsAsync();
+        await LoadLibraryAsync(ct);
+    }
+
+    protected override async Task LoadLibraryAsync(CancellationToken ct)
+    {
+        if (detail is null || Profile is not { } profile) return;
+        var movieId = Id;
+        var listed = await Library.IsInWatchlistAsync(profile.Id, movieId, "movie", ct);
+        var favorite = await Library.IsFavoriteAsync(profile.Id, movieId, "movie", ct);
+        var progress = await Progress.GetMoviePercentAsync(profile.Id, movieId, ct);
+        if (movieId != Id || Profile?.Id != profile.Id) return;
+        (inList, isFav, percent) = (listed, favorite, progress);
+    }
+
+    private async Task ToggleDetailsAsync()
+    {
+        showDetails = !showDetails;
+        if (!showDetails || detail is null)
+            return;
+
+        detailsError = null;
+        try
+        {
+            var ct = Cts.Token;
+            backdrop = await Tmdb.GetImageUrlAsync(detail.BackdropPath, "w1280", ct);
+            providers = await Tmdb.GetWatchProvidersAsync("movie", Id, Active.Region, ct);
+            (watchLabel, watchUrl) = await Lookup.GetWatchLinkAsync("movie", Id, Active.Region, [], ct);
+        }
+        catch (TmdbException)
+        {
+            detailsError = "No pude cargar toda la información de la ficha.";
+        }
+        catch (OperationCanceledException) when (Cts.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task ToggleList() => inList = await WatchlistCards.ToggleAsync(Profile!.Id, Id, "movie");
+    private async Task ToggleFav() => isFav = await Library.ToggleFavoriteAsync(Profile!.Id, Id, "movie");
+
+    private async Task ToggleWatched()
+    {
+        percent = percent >= 95 ? 0 : 100;
+        await Progress.SetMoviePercentAsync(Profile!.Id, Id, percent);
+        WatchlistCards.NotifyViewed(Profile.Id, "movie", Id);
+    }
+}

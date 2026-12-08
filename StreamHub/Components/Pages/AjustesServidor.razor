@@ -1,0 +1,221 @@
+@page "/ajustes/servidor"
+@attribute [ExcludeFromInteractiveRouting]
+@layout MainLayout
+@inject LanServer Lan
+@inject ServerTransfer Transfer
+@inject IProfileService Profiles
+@inject LibrarySyncLinks LibraryLinks
+
+<PageTitle>PC principal · StreamHub</PageTitle>
+
+<div class="server-settings">
+    <a class="server-back" data-nav data-enhance-nav="false" href="/ajustes">← Ajustes</a>
+    <header class="server-hero">
+        <div>
+            <h1>PC principal</h1>
+            <p>Comparte Mi lista, los vistos y el progreso con tus dispositivos de casa.</p>
+        </div>
+        <dl class="server-state">
+            <dt>Servidor por Wi-Fi</dt>
+            <dd><span class="server-dot" data-ready="@(Lan.Listening && Lan.Enabled ? "true" : "false")"></span>@ServerStatus</dd>
+        </dl>
+    </header>
+
+    <nav class="server-tabs" aria-label="Opciones de PC principal">
+        <a data-nav data-enhance-nav="false" href="/ajustes/servidor"
+           aria-current="@(Selected == "estado" ? "page" : null)">Estado</a>
+        <a data-nav data-enhance-nav="false" href="/ajustes/servidor?panel=dispositivos"
+           aria-current="@(Selected == "dispositivos" ? "page" : null)">Dispositivos</a>
+        <a data-nav data-enhance-nav="false" href="/ajustes/servidor?panel=sincronizar"
+           aria-current="@(Selected == "sincronizar" ? "page" : null)">Sincronizar biblioteca</a>
+        <a data-nav data-enhance-nav="false" href="/ajustes/servidor?panel=copias"
+           aria-current="@(Selected == "copias" ? "page" : null)">Copia principal</a>
+    </nav>
+
+    @if (Message is not null) { <p class="server-alert" role="status">@Message</p> }
+    @if (Transfer.Notice is { } notice) { <p class="server-alert" role="status">@notice</p> }
+
+    @if (Selected == "estado")
+    {
+        <section class="server-card server-overview">
+            <div>
+                <h2>Acceso en casa</h2>
+                <p>El iPhone y los otros ordenadores deben estar en la misma red que este PC. El servidor tiene que estar en marcha para sincronizar.</p>
+                @if (Lan.Enabled && addresses.Count > 0)
+                { <p class="server-address">@string.Join(" · ", addresses)</p> }
+            </div>
+            <form method="post" action="/ajustes/servidor/estado">
+                <AntiforgeryToken />
+                <input type="hidden" name="enabled" value="@(!Lan.Enabled ? "true" : "false")" />
+                <button class="btn-tv @(Lan.Enabled ? "sutil" : "primario")" data-nav>
+                    @(Lan.Enabled ? "Desactivar Wi-Fi" : "Usar este PC como principal")
+                </button>
+            </form>
+        </section>
+        @if (Lan.Enabled && !Lan.Listening)
+        { <p class="server-note">Reinicia StreamHub para poner en marcha el servidor por Wi-Fi.</p> }
+    }
+    else if (Selected == "dispositivos")
+    {
+        @if (!Lan.Enabled)
+        {
+            <section class="server-card">
+                <h2>Activa el servidor</h2>
+                <p>Configura primero este equipo como PC principal.</p>
+                <a class="btn-tv primario" data-nav data-enhance-nav="false" href="/ajustes/servidor">Ir a Estado</a>
+            </section>
+        }
+        else if (addresses.Count == 0)
+        {
+            <p class="server-alert">Conecta este PC al router de casa para que aparezca su dirección.</p>
+        }
+        else
+        {
+            <div class="server-grid">
+                <section class="server-card">
+                    <h2>iPhone</h2>
+                    <p>Escanea el QR desde Ajustes → Datos y sincronización en el iPhone.</p>
+                    <form method="post" action="/ajustes/servidor/movil" class="server-fields">
+                        <AntiforgeryToken />
+                        @AddressField()
+                        @if (profiles.Count > 0)
+                        {
+                            <label>Perfil <select name="profile" class="campo" data-nav>
+                                @foreach (var profile in profiles) { <option value="@profile.SyncId">@profile.Name</option> }
+                            </select></label>
+                            <button class="btn-tv primario" data-nav>Mostrar QR para iPhone</button>
+                        }
+                        else { <a class="btn-tv sutil" data-nav href="/perfiles">Crear un perfil</a> }
+                    </form>
+                </section>
+                <section class="server-card">
+                    <h2>Otro ordenador</h2>
+                    <p>Descarga el vínculo y ábrelo en el otro PC desde Big Picture con Ctrl+O.</p>
+                    <form method="post" action="/ajustes/servidor/ordenador" class="server-fields">
+                        <AntiforgeryToken />
+                        @AddressField()
+                        <button class="btn-tv primario" data-nav>Descargar vínculo</button>
+                    </form>
+                </section>
+            </div>
+            <p class="server-note">El QR y el archivo de vínculo dan acceso a tu instalación. Guárdalos en privado.</p>
+        }
+    }
+    else if (Selected == "sincronizar")
+    {
+        <section class="server-card">
+            <h2>Vincular este PC a una biblioteca principal</h2>
+            <p>En el PC principal abre Dispositivos, genera el QR del perfil y copia el código de biblioteca que aparece debajo.</p>
+            <form method="post" action="/ajustes/servidor/vincular-biblioteca" class="server-fields" autocomplete="off">
+                <AntiforgeryToken />
+                <label>Perfil local <select class="campo" name="localProfile" data-nav required>
+                    @foreach (var profile in profiles) { <option value="@profile.Id">@profile.Name</option> }
+                </select></label>
+                <label>Código de biblioteca <input name="pairing" type="password" class="campo" data-nav required maxlength="256" /></label>
+                <button class="btn-tv primario" data-nav>Vincular biblioteca</button>
+            </form>
+            @foreach (var profile in profiles)
+            {
+                if (linked.TryGetValue(profile.Id, out var link))
+                {
+                    var state = LibraryLinks.GetStatus(profile.Id, link.Stamp);
+                    <p><strong>@profile.Name</strong> · @(state?.Succeeded == true ? "Biblioteca sincronizada" : "Sincronización pendiente")
+                        @if (state is not null) { <time datetime="@state.CheckedAt.ToString("O")">@state.CheckedAt.ToLocalTime().ToString("g")</time> }
+                    </p>
+                    @if (link.Stamp is not null)
+                    {
+                        <form method="post" action="/ajustes/servidor/desvincular-biblioteca">
+                            <AntiforgeryToken />
+                            <input type="hidden" name="localProfile" value="@profile.Id" />
+                            <button class="btn-tv sutil" data-nav>Desvincular @profile.Name</button>
+                        </form>
+                    }
+                }
+            }
+        </section>
+    }
+    else
+    {
+        <div class="server-grid">
+            <section class="server-card">
+                <h2>Exportar</h2>
+                <p>Guarda una copia cifrada para llevar la biblioteca y la configuración al próximo PC.</p>
+                <form method="post" action="/ajustes/servidor/exportar" class="server-fields" autocomplete="off">
+                    <AntiforgeryToken />
+                    <label>Contraseña de la copia <input name="password" type="password" class="campo" data-nav required minlength="12" maxlength="128" autocomplete="new-password" /></label>
+                    <label>Repite la contraseña <input name="confirmation" type="password" class="campo" data-nav required minlength="12" maxlength="128" autocomplete="new-password" /></label>
+                    <button class="btn-tv primario" data-nav>Exportar copia principal</button>
+                </form>
+            </section>
+            <section class="server-card">
+                <h2>Restaurar en este PC</h2>
+                @if (Transfer.IsStaged)
+                {
+                    <p>La copia está lista. Reinicia el servidor para aplicarla.</p>
+                    <form method="post" action="/ajustes/servidor/cancelar"><AntiforgeryToken />
+                        <button class="btn-tv sutil" data-nav>Cancelar restauración pendiente</button>
+                    </form>
+                }
+                else
+                {
+                    <p>Importa una copia de StreamHub creada con Exportar copia principal.</p>
+                    <form method="post" enctype="multipart/form-data" action="/ajustes/servidor/importar" class="server-fields" autocomplete="off">
+                        <AntiforgeryToken />
+                        <label>Archivo de copia <input name="backup" type="file" accept=".copia" class="campo" data-nav required /></label>
+                        <label>Contraseña de la copia <input name="password" type="password" class="campo" data-nav required minlength="12" maxlength="128" autocomplete="off" /></label>
+                        <label class="server-check"><input name="confirmed" type="checkbox" value="yes" data-nav required /> Sustituir la biblioteca de este PC al reiniciar</label>
+                        <button class="btn-tv primario" data-nav>Importar copia principal</button>
+                    </form>
+                }
+            </section>
+        </div>
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "estado")] public string? Status { get; set; }
+    [SupplyParameterFromQuery(Name = "panel")] public string? Panel { get; set; }
+    private IReadOnlyList<string> addresses = [];
+    private List<Profile> profiles = [];
+    private Dictionary<int, LibrarySyncLinks.Link> linked = [];
+
+    private string Selected => Panel is "dispositivos" or "copias" or "sincronizar" ? Panel :
+        Status is "pendiente" or "cancelada" or "contraseñas" or "descifrar" or "archivo" ? "copias" : "estado";
+    private string ServerStatus => Lan.Enabled ? (Lan.Listening ? "Disponible en la red local" : "Pendiente de reinicio") : "Desactivado";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        addresses = Lan.Enabled ? Lan.Addresses : [];
+        if (Selected == "dispositivos" && addresses.Count > 0) profiles = await Profiles.GetProfilesAsync();
+        if (Selected == "sincronizar")
+        {
+            profiles = await Profiles.GetProfilesAsync();
+            linked = (await LibraryLinks.ReadAsync(CancellationToken.None)).ToDictionary(item => item.Profile);
+        }
+    }
+
+    private RenderFragment AddressField() => @<text>
+        @if (addresses.Count == 1)
+        { <input type="hidden" name="address" value="@addresses[0]" /> }
+        else
+        {
+            <label>Dirección del PC <select name="address" class="campo" data-nav>
+                @foreach (var address in addresses) { <option value="@address">@address</option> }
+            </select></label>
+        }
+    </text>;
+
+    private string? Message => Status switch
+    {
+        "vinculo-invalido" => "Comprueba el código de biblioteca y que ambos equipos usen la misma edición.",
+        "vinculo-guardado" => "Configuración de sincronización guardada.",
+        "reiniciar" => "Ajuste guardado. Reinicia el servidor para aplicar el cambio.",
+        "pendiente" => "Copia verificada. Reinicia StreamHub para restaurarla.",
+        "cancelada" => "Restauración cancelada.",
+        "contraseñas" => "Las contraseñas no coinciden.",
+        "descifrar" => "Contraseña incorrecta o archivo dañado.",
+        "archivo" => "Selecciona una copia válida y confirma la sustitución.",
+        "fallo" => "No se pudo completar la operación. Comprueba el archivo, la contraseña y los permisos.",
+        _ => null
+    };
+}

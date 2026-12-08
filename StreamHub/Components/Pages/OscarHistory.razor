@@ -1,0 +1,132 @@
+@page "/oscars/historico"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject ITmdbClient Tmdb
+@inject OscarArchive Archive
+
+<PageTitle>Histórico de los Óscar · StreamHub</PageTitle>
+<a class="btn-tv sutil" data-nav href="/">Volver a Inicio</a>
+<h1>Histórico de los Óscar</h1>
+
+
+@if (!Ready) { <p role="status">Cargando películas…</p> }
+else if (Error is not null) { <p role="alert">@Error</p> }
+else if (archive is not null)
+{
+    <OscarArchiveGrid Snapshot="archive" Language="@Active.Language" />
+    <a class="btn-tv sutil" data-nav href="/oscars/historico?seleccion=true" data-enhance-nav="false">Selección con notas y géneros de TMDB</a>
+}
+else if (movies.Length == 0) { <p role="status">El catálogo de películas no está disponible ahora mismo.</p> }
+else
+{
+    var filtered = FilterMovies();
+    @if (SelectionOnly)
+    {
+        <a class="btn-tv sutil" data-nav href="/oscars/historico" data-enhance-nav="false">Ver archivo completo</a>
+    }
+    else
+    {
+        <p role="status">Archivo completo temporalmente no disponible. Mostrando la selección local.</p>
+    }
+    <div class="oscar-filters" role="group" aria-label="Filtros de películas nominadas">
+        <label>Título
+            <input type="search" class="campo" data-nav placeholder="Buscar película" @bind="title" @bind:event="oninput" @bind:after="ResetPage" />
+        </label>
+        <label>Década de estreno
+            <select class="campo" data-nav @bind="decade" @bind:after="ResetPage">
+                <option value="0">Todas</option>
+                @foreach (var year in decades)
+                {
+                    <option value="@year">@(year)–@(year + 9)</option>
+                }
+            </select>
+        </label>
+        <label>Género
+            <select class="campo" data-nav @bind="genre" @bind:after="ResetPage">
+                <option value="0">Todos</option>
+                @foreach (var item in ProviderCatalog.MovieGenres.Where(item => genreIds.Contains(item.Id)))
+                {
+                    <option value="@item.Id">@item.Name</option>
+                }
+            </select>
+        </label>
+        <label>Orden
+            <select class="campo" data-nav @bind="sort" @bind:after="ResetPage">
+                <option value="score">Mejor nota de TMDB</option>
+                <option value="newest">Más recientes</option>
+                <option value="oldest">Más antiguas</option>
+                <option value="title">Título de la A a la Z</option>
+            </select>
+        </label>
+        <button type="button" class="btn-tv sutil" data-nav @onclick="ClearFilters">Limpiar filtros</button>
+    </div>
+
+    <p role="status">
+        @filtered.Length @(filtered.Length == 1 ? "título coincide" : "títulos coinciden") con los filtros ·
+        @movies.Length de @OscarCatalog.Historical.Count fichas de la selección enlazadas a TMDB.
+    </p>
+    @if (filtered.Length == 0)
+    {
+        <p>Ninguna película coincide con esos filtros.</p>
+    }
+    <div class="oscar-grid">
+        @foreach (var movie in filtered.Take(visible))
+        {
+            <article class="oscar-list-card" @key="movie.Id">
+                <MediaCard Media="movie" MediaType="movie" />
+
+            </article>
+        }
+    </div>
+    @if (filtered.Length > visible)
+    {
+        <button type="button" class="btn-tv oscar-more" data-nav @onclick="() => visible += PageSize">Mostrar más películas</button>
+    }
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "seleccion")] public bool SelectionOnly { get; set; }
+    private const int PageSize = 30;
+    private OscarArchiveSnapshot? archive;
+    private MediaSummary[] movies = [];
+    private int[] decades = [];
+    private HashSet<int> genreIds = [];
+    private string title = "";
+    private string sort = "score";
+    private int decade, genre, visible = PageSize;
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        archive = SelectionOnly ? null : await Archive.GetAsync(ct);
+        if (archive is not null) return;
+        movies = OscarCatalog.ByVote(await OscarCatalog.ResolveAsync(Tmdb, OscarCatalog.Historical, Active.Language, ct));
+        decades = movies.Select(OscarCatalog.ReleaseYear).Where(year => year > 0)
+            .Select(year => year / 10 * 10).Distinct().OrderDescending().ToArray();
+        genreIds = movies.SelectMany(movie => movie.GenreIds ?? []).ToHashSet();
+    }
+
+    private MediaSummary[] FilterMovies()
+    {
+        var filtered = movies.Where(movie =>
+            (title.Length == 0 || OscarCatalog.TitleContains(movie, title)) &&
+            (decade == 0 || OscarCatalog.ReleaseYear(movie) / 10 * 10 == decade) &&
+            (genre == 0 || movie.GenreIds?.Contains(genre) == true));
+        return (sort switch
+        {
+            "newest" => filtered.OrderByDescending(OscarCatalog.ReleaseYear),
+            "oldest" => filtered.OrderBy(OscarCatalog.ReleaseYear),
+            "title" => filtered.OrderBy(movie => movie.DisplayTitle, StringComparer.CurrentCultureIgnoreCase),
+            _ => filtered
+        }).ToArray();
+    }
+
+    private void ResetPage() => visible = PageSize;
+
+    private void ClearFilters()
+    {
+        title = "";
+        sort = "score";
+        decade = genre = 0;
+        ResetPage();
+    }
+}

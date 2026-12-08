@@ -1,0 +1,19 @@
+.oscar-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+    gap: 1rem;
+}
+.oscar-grid ::deep .media-card { width: 100%; }
+.oscar-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 1rem;
+    margin-block: 1rem;
+}
+.oscar-filters label { display: grid; gap: .4rem; flex: 1 1 12rem; min-width: 0; }
+.oscar-filters .campo { width: 100%; }
+.oscar-more { margin-block: 1rem; }
+.oscar-list-card { display: grid; align-content: start; gap: .65rem; min-width: 0; }
+.oscar-list-card ::deep .media-card { display: block; }
+.oscar-list-card ::deep .media-card:is(:hover, :focus-within) { transform: none; }

@@ -1,4 +1,6 @@
 using System.Net.Http.Headers;
+using System.Reflection;
+using System.Text;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -10,6 +12,13 @@ public interface IProviderPlayer
 {
     Task OpenAsync(Uri url, string title, ProviderPlayback? playback = null);
     Task OpenNativeAsync(Uri url, double seconds);
+    Task OpenNativeWithProgressAsync(PlaybackSource source, string title, double seconds, ProviderPlayback playback) =>
+        OpenNativeAsync(source.Url ?? throw new InvalidOperationException("La fuente no tiene una URL directa."), seconds);
+    bool CanOpenNative(PlaybackSource source) => source.Mode == PlaybackMode.Direct;
+    bool AdvertisesEmbeddedCast => true;
+    string CastPlatform => "AirPlay";
+    string NativeActionTitle => "AirPlay nativo";
+    string AppDescription => "StreamHub 2.8.2 para iPhone";
     void SelectionFeedback() { }
 }
 
@@ -21,21 +30,42 @@ public static class MobileServices
     internal const string SubDlKey = "SubDL:ApiKey";
     internal const string OpenKey = "OpenSubtitles:ApiKey";
     internal const string OpenToken = "OpenSubtitles:Token";
+    internal const string PersonalManifestToken = "StreamHub:PersonalManifestReadToken";
     internal static readonly string[] Keys = [TmdbKey, SubDlKey, OpenKey, OpenToken, "OpenSubtitles:Username", "OpenSubtitles:Password"];
 
-    public static void AddLocalStreamHub(this IServiceCollection services, IConfiguration configuration, string dataDirectory)
+    public static void AddLocalStreamHub(this IServiceCollection services, IConfiguration configuration,
+        string dataDirectory, string edition, string platform, Version installedVersion,
+        string buildString, Assembly hostAssembly, Func<Uri, Task<bool>> openDownload)
     {
+        var metadata = hostAssembly.GetCustomAttributes<AssemblyMetadataAttribute>().ToArray();
+        var endpoint = metadata.FirstOrDefault(entry => entry.Key == "StreamHubManifestUrl")?.Value;
+        var key = metadata.FirstOrDefault(entry => entry.Key == "StreamHubPublicKeyBase64")?.Value;
+        if (endpoint is not null && key is not null)
+        {
+            try
+            {
+                var pem = Encoding.UTF8.GetString(Convert.FromBase64String(key));
+                configuration[$"RemoteConfiguration:{edition}:PublicKeyPem"] = pem;
+                configuration[$"RemoteConfiguration:{edition}:ManifestUrl"] = endpoint;
+            }
+            catch (FormatException) { }
+        }
         services.AddSingleton<IConfiguration>(configuration);
+        services.AddSingleton(openDownload);
         services.AddSingleton(new LocalState(dataDirectory));
+        services.AddSingleton(sp => new RemoteConfiguration(configuration, dataDirectory, edition, platform, installedVersion,
+            long.TryParse(buildString, out var build) ? build : 0,
+            privateReadToken: () => sp.GetRequiredService<IDeviceSecrets>().ReadAsync(PersonalManifestToken)));
         services.AddMemoryCache();
         services.AddSingleton(Options.Create(new TmdbOptions()));
         services.AddSingleton(new TmdbRequests(CancellationToken.None));
         services.AddTransient<CatalogAuthorization>();
         services.AddHttpClient<ITmdbClient, TmdbClient>(client =>
         {
-            client.BaseAddress = new Uri("https://api.themoviedb.org/3/");
+            client.BaseAddress = new Uri(RemoteServiceEndpoints.TmdbApi);
             client.Timeout = TimeSpan.FromSeconds(12);
-        }).AddHttpMessageHandler<CatalogAuthorization>().RemoveAllLoggers();
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .AddHttpMessageHandler<CatalogAuthorization>().RemoveAllLoggers();
         services.AddHttpClient<KoddoSource>(client => client.Timeout = TimeSpan.FromSeconds(8))
             .ConfigurePrimaryHttpMessageHandler(() => CuevanaHttpTransport.CreateFor("koddo.to", useSecureDns: true))
             .RemoveAllLoggers();
@@ -43,13 +73,14 @@ public static class MobileServices
         services.AddTransient<IMediaSourceProvider, VidRiftSource>();
         services.AddTransient<IMediaSourceProvider, RiveSource>();
         services.AddTransient<IMediaSourceProvider, ChillflixSource>();
-        services.AddTransient<IMediaSourceProvider>(_ => new VidLinkEmbedSource());
+        services.AddTransient<IMediaSourceProvider>(sp => new VidLinkEmbedSource(remote: sp.GetRequiredService<RemoteConfiguration>()));
         foreach (var definition in DirectoryEmbedSource.All)
-            services.AddTransient<IMediaSourceProvider>(_ => new DirectoryEmbedSource(definition, false));
+            services.AddTransient<IMediaSourceProvider>(sp => new DirectoryEmbedSource(definition, false, sp.GetRequiredService<RemoteConfiguration>()));
         services.AddTransient<MobileSources>();
         services.AddSingleton<SubDlClient>();
         services.AddSingleton<OpenSubtitlesClient>();
-        services.AddHttpClient<IntroDbClient>(client => client.Timeout = TimeSpan.FromSeconds(5)).RemoveAllLoggers();
+        services.AddHttpClient<IntroDbClient>(client => client.Timeout = TimeSpan.FromSeconds(5))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false }).RemoveAllLoggers();
         services.AddHttpClient<MobileLibrarySync>(client => client.Timeout = TimeSpan.FromSeconds(8))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
             .RemoveAllLoggers();
@@ -69,13 +100,14 @@ public static class MobileServices
     }
 }
 
-internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers)
+internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers, RemoteConfiguration remote)
 {
     public IEnumerable<IMediaSourceProvider> Optional => providers.Where(provider => !provider.EnabledByDefault);
 
     public IEnumerable<IMediaSourceProvider> Enabled(IReadOnlySet<string>? extra, IReadOnlyList<LocalProviderChoice>? choices) =>
-        providers.Where(provider => choices?.FirstOrDefault(choice => choice.Id == provider.Id)?.Enabled
-            ?? (provider.EnabledByDefault || extra?.Contains(provider.Id) == true));
+        providers.Where(provider => remote.IsAvailable(remote.For(provider.Id),
+            provider.EnabledByDefault || extra?.Contains(provider.Id) == true,
+            choices?.FirstOrDefault(choice => choice.Id == provider.Id)?.Enabled));
 
     public async Task<(PlaybackSource[] Sources, string[] Failures)> ResolveAsync(
         SourceQuery query, SourceEpisode? episode, IReadOnlySet<string>? extra,
@@ -86,14 +118,18 @@ internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers)
         var result = await Task.WhenAll(Enabled(extra, choices)
             .Where(item => item.Supports(query.MediaType))
             .OrderBy(item => order.TryGetValue(item.Id, out var entry) ? entry.index : int.MaxValue)
+            .ThenBy(item => remote.For(item.Id)?.Priority ?? int.MaxValue)
             .Select(async item =>
             {
                 try
                 {
-                    var matches = await item.SearchAsync(query, ct);
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    if (remote.For(item.Id) is { } policy)
+                        deadline.CancelAfter(TimeSpan.FromSeconds(policy.TimeoutSeconds));
+                    var matches = await item.SearchAsync(query, deadline.Token);
                     foreach (var match in matches)
                     {
-                        var sources = (await item.GetPlaybackAsync(match, episode, ct)).Options
+                        var sources = (await item.GetPlaybackAsync(match, episode, deadline.Token)).Options
                             .Where(source => source.Mode != PlaybackMode.Unavailable &&
                                 source.Url is { IsAbsoluteUri: true, Scheme: "https", UserInfo.Length: 0 }).ToArray();
                         if (sources.Length > 0) return (Sources: sources, Failure: (string?)null);

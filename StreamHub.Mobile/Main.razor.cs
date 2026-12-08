@@ -10,12 +10,18 @@ public sealed partial class Main
 {
     private string view = "home", detailType = "movie";
     private string profileName = "", language = "es-ES", region = "ES";
-    private string profilePlaybackLanguage = "en-US", syncPairing = "";
+    private LocalProfile? profileDraftBase;
+    private string profilePlaybackLanguage = "", initialProfilePlaybackLanguage = "", syncPairing = "";
     private string? syncAddress;
     private string? syncStatus;
+    private bool changingSyncLink;
+    private int syncLinkRevision;
+    private int? pendingSyncProfile;
     private bool scanningQr;
     private CancellationTokenSource? syncLifetime;
     private string tmdb = "", subdl = "", openKey = "", openToken = "";
+    private string personalManifestToken = "";
+    private string? personalManifestStatus;
     private string preferredAudio = "en-US", preferredSubtitle = "es", seedKey = "";
     private double subtitleOffset;
     private bool importRequired, importing;
@@ -30,7 +36,14 @@ public sealed partial class Main
     private PlaybackSource? source;
     private int sourceIndex;
     private IReadOnlyList<SubtitleCue> subtitles = [];
+    private int subtitleRevision;
+    private CancellationTokenSource? subtitleLookup;
     private string session = "";
+    private string? completedPlayback;
+    private DateTimeOffset playbackStartedAt;
+    private string? statisticsSession;
+    private int playbackProfileId, playbackAutoNextSeconds;
+    private double sourceEffectiveSeconds, previousSourcesEffectiveSeconds;
     private ElementReference player;
     private bool registerPlayer;
     private DotNetObjectReference<Main>? callback;
@@ -38,12 +51,10 @@ public sealed partial class Main
     private PlaybackSegment? IntroSegment;
     private bool resetScroll;
     private string SubtitleLookupLanguage => preferredSubtitle == "off" ? "es" : preferredSubtitle;
-    private bool ShowContinue => State.Data.Experience.GetValueOrDefault(State.Profile.Id)?.Sections?.Any(item =>
-        item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out var id) && id.GetString() == "continue" &&
-        item.TryGetProperty("visible", out var visible) && visible.ValueKind == JsonValueKind.False) != true;
-
     protected override async Task OnInitializedAsync()
     {
+        syncLifetime = new CancellationTokenSource();
+        _ = RunConfigurationAsync(syncLifetime.Token);
         try
         {
             await State.LoadAsync();
@@ -58,7 +69,7 @@ public sealed partial class Main
         {
             ShowSettings();
             notice = ex is IOException or JsonException ? "No se pudieron leer los datos guardados de StreamHub." :
-                "No se pudieron leer las claves del iPhone.";
+                "No se pudieron leer las claves guardadas en el dispositivo.";
         }
     }
 
@@ -66,82 +77,232 @@ public sealed partial class Main
     {
         foreach (var key in MobileServices.Keys)
             Configuration[key] = await Secrets.ReadAsync(key);
+        await Remote.WaitForInitialServiceCacheAsync(syncLifetime!.Token);
         if (string.IsNullOrEmpty(Configuration[MobileServices.TmdbKey]))
         {
             ShowSettings();
             notice = "Introduce el token de lectura de TMDB para activar el catálogo.";
         }
         else await HomeAsync();
-        syncLifetime ??= new CancellationTokenSource();
-        _ = RunSyncAsync(syncLifetime.Token);
+        _ = RunSyncAsync(syncLifetime!.Token);
     }
 
-    private async Task RunSyncAsync(CancellationToken ct)
+    private async Task RunConfigurationAsync(CancellationToken ct)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(25));
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
         try
         {
-            do { await InvokeAsync(() => SyncNowAsync(ct)); } while (await timer.WaitForNextTickAsync(ct));
+            do { await Remote.RefreshAsync(ct); } while (await timer.WaitForNextTickAsync(ct));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
-    private async Task SyncNowAsync(CancellationToken ct = default)
+    private Task SavePersonalManifestTokenAsync() => ChangePersonalManifestTokenAsync(remove: false);
+    private Task RemovePersonalManifestTokenAsync() => ChangePersonalManifestTokenAsync(remove: true);
+
+    private async Task ChangePersonalManifestTokenAsync(bool remove)
     {
-        var id = State.Profile.Id;
-        var result = await LibrarySync.SyncAsync(id, ct);
-        if (result is null || ct.IsCancellationRequested || State.Profile.Id != id) return;
-        syncAddress = await LibrarySync.AddressAsync(id);
-        if (result != syncStatus || view is "list" or "history" or "home")
+        if (!Remote.UsesPrivateGitHub) return;
+        var token = remove ? "" : personalManifestToken.Trim();
+        if (!remove && !SignedManifestStore.ValidReadToken(token))
         {
-            syncStatus = result;
-            StateHasChanged();
+            personalManifestStatus = "Introduce un token de GitHub de permisos granulares.";
+            return;
         }
+        try
+        {
+            await Secrets.WriteAsync(MobileServices.PersonalManifestToken, token);
+            personalManifestToken = "";
+            personalManifestStatus = remove ? "Token eliminado." : "Token de lectura guardado.";
+            if (syncLifetime is { } lifetime) await Remote.RefreshAsync(lifetime.Token, manual: true);
+        }
+        catch (OperationCanceledException) when (syncLifetime?.IsCancellationRequested != false) { }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        {
+            personalManifestStatus = "No se pudo actualizar el token en el llavero.";
+        }
+    }
+
+    private async Task RunSyncAsync(CancellationToken ct)
+    {
+        var delay = TimeSpan.FromSeconds(25);
+        var previousProfile = 0;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await InvokeAsync(async () =>
+                {
+                    var profile = State.Profile.Id;
+                    if (profile != previousProfile) delay = TimeSpan.FromSeconds(25);
+                    previousProfile = profile;
+                    var result = await SyncNowAsync(ct);
+                    delay = result is { Succeeded: false }
+                        ? TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, 120))
+                        : TimeSpan.FromSeconds(25);
+                });
+                await Task.Delay(delay, ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    private async Task<MobileLibrarySync.Result?> SyncNowAsync(CancellationToken ct = default)
+    {
+        if (changingSyncLink) return null;
+        var linkRevision = syncLinkRevision;
+        var before = State.Profile;
+        var id = before.Id;
+        var calendarBefore = view is "home" or "calendar" ? State.FollowedSeries().Take(20).ToArray() : null;
+        var result = await LibrarySync.SyncAsync(id, ct);
+        if (result is null || ct.IsCancellationRequested || State.Profile.Id != id) return null;
+        var profile = State.Profile;
+        if (view == "settings" && profileDraftBase is { } draftBase && draftBase.Id == id && profile != before)
+        {
+            if (profileName == draftBase.Name) profileName = profile.Name;
+            if (language == draftBase.Language) language = profile.Language;
+            if (region == draftBase.Region) region = profile.Region;
+            if (profilePlaybackLanguage == initialProfilePlaybackLanguage)
+                initialProfilePlaybackLanguage = profilePlaybackLanguage = profile.PreferredPlaybackLanguage ?? "";
+            profileDraftBase = profile;
+        }
+        var pending = result is { Succeeded: false, Address: not null } ? id : (int?)null;
+        var statusChanged = linkRevision == syncLinkRevision &&
+            (result.Address != syncAddress || result.Message != syncStatus || pendingSyncProfile != pending);
+        if (statusChanged)
+        {
+            syncAddress = result.Address;
+            pendingSyncProfile = pending;
+            syncStatus = result.Message;
+        }
+        if (statusChanged || profile != before ||
+            (result.Succeeded && view is ("list" or "space" or "history" or "home" or "settings")))
+            StateHasChanged();
+        if (result.Succeeded && calendarBefore is not null && view is ("home" or "calendar") &&
+            !calendarBefore.SequenceEqual(State.FollowedSeries().Take(20)))
+            await LoadCalendarAsync(ct);
+        return linkRevision == syncLinkRevision ? result : null;
+    }
+
+    private int collectionPickerVersion;
+    private string? collectionNotice;
+
+    private async Task AddToCollectionAsync(LocalTitle title, ChangeEventArgs args)
+    {
+        if (args.Value is not string { Length: > 0 } id) return;
+        var profile = State.Profile.Id;
+        collectionPickerVersion++;
+        try
+        {
+            await State.ChangeAsync(data =>
+            {
+                var collection = data.Collections.GetValueOrDefault(profile)?.Find(list => list.SyncId == id)
+                    ?? throw new InvalidOperationException("La lista ya no est? disponible.");
+                if (collection.Items.Any(item => item.Type == title.Type && item.Id == title.Id)) return;
+                if (collection.Items.Count >= 300) throw new InvalidOperationException("La lista admite hasta 300 t?tulos.");
+                collection.Items.Add(title);
+            });
+            collectionNotice = "T?tulo guardado en la lista.";
+        }
+        catch (InvalidOperationException ex) { collectionNotice = ex.Message; }
+        catch (IOException) { collectionNotice = "No se pudo guardar la biblioteca."; }
     }
 
     private async Task ConnectSyncAsync()
     {
+        if (changingSyncLink) return;
+        var profile = State.Profile.Id;
+        var pairing = syncPairing;
+        changingSyncLink = true;
+        syncLinkRevision++;
         try
         {
-            var profile = State.Profile.Id;
-            await LibrarySync.ConfigureAsync(profile, syncPairing);
-            syncPairing = "";
-            syncAddress = await LibrarySync.AddressAsync(profile);
-            await SyncNowAsync();
+            await LibrarySync.ConfigureAsync(profile, pairing);
+            if (profile != State.Profile.Id) return;
+            var address = await LibrarySync.AddressAsync(profile);
+            if (profile != State.Profile.Id) return;
+            if (syncPairing == pairing) syncPairing = "";
+            syncAddress = address;
+            pendingSyncProfile = null;
+            syncStatus = "Vínculo guardado.";
         }
-        catch (ArgumentException ex) { syncStatus = ex.Message; }
-        catch (Exception) { syncStatus = "No se pudo guardar el código en el llavero."; }
+        catch (ArgumentException ex)
+        {
+            if (profile == State.Profile.Id) syncStatus = ex.Message;
+            return;
+        }
+        catch (Exception)
+        {
+            if (profile == State.Profile.Id) syncStatus = "No se pudo guardar el código en el llavero.";
+            return;
+        }
+        finally { changingSyncLink = false; }
+        await SyncNowAsync();
     }
 
     private async Task ScanSyncAsync()
     {
-        if (scanningQr || Services.GetService(typeof(IPairingScanner)) is not IPairingScanner scanner) return;
+        if (changingSyncLink || scanningQr || Services.GetService(typeof(IPairingScanner)) is not IPairingScanner scanner) return;
         var profile = State.Profile.Id;
+        var linkRevision = syncLinkRevision;
         scanningQr = true;
         try
         {
             var code = await scanner.ScanAsync();
-            if (code is null || profile != State.Profile.Id) return;
+            if (code is null || linkRevision != syncLinkRevision || profile != State.Profile.Id) return;
             syncPairing = code;
             await ConnectSyncAsync();
         }
         catch (InvalidOperationException ex)
         {
-            syncStatus = ex.Message;
+            if (profile == State.Profile.Id && linkRevision == syncLinkRevision) syncStatus = ex.Message;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            syncStatus = "El lector de QR no respondió. Puedes vincular pegando el código que muestra el PC.";
+            if (profile == State.Profile.Id && linkRevision == syncLinkRevision)
+                syncStatus = "El lector de QR no respondió. Puedes vincular pegando el código que muestra el PC.";
         }
         finally { scanningQr = false; }
     }
 
     private async Task DisconnectSyncAsync()
     {
-        await LibrarySync.DisconnectAsync(State.Profile.Id);
+        if (changingSyncLink) return;
+        changingSyncLink = true;
+        syncLinkRevision++;
+        try { await RemoveSyncLinkAsync(); }
+        finally { changingSyncLink = false; }
+    }
+
+    private async Task RemoveSyncLinkAsync()
+    {
+        var profile = State.Profile.Id;
+        try { await LibrarySync.DisconnectAsync(profile); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or
+            System.Security.Cryptography.CryptographicException)
+        {
+            if (profile != State.Profile.Id) return;
+            syncStatus = "No se pudo completar la desvinculación. La biblioteca permanece en este dispositivo.";
+            try
+            {
+                var address = await LibrarySync.AddressAsync(profile);
+                if (profile != State.Profile.Id) return;
+                syncAddress = address;
+                if (address is null)
+                {
+                    pendingSyncProfile = null;
+                    syncStatus = "Credencial eliminada. Queda pendiente terminar la desvinculación local.";
+                }
+            }
+            catch (Exception readError) when (readError is IOException or UnauthorizedAccessException or InvalidOperationException or
+                System.Security.Cryptography.CryptographicException or JsonException) { }
+            return;
+        }
+        if (profile != State.Profile.Id) return;
         syncPairing = "";
         syncAddress = null;
-        syncStatus = "Vínculo borrado. La biblioteca permanece en este iPhone.";
+        pendingSyncProfile = null;
+        syncStatus = "Vínculo borrado. La biblioteca permanece en este dispositivo.";
     }
 
     private async Task ImportAsync()
@@ -177,7 +338,7 @@ public sealed partial class Main
         catch (Exception)
         {
             ShowSettings();
-            notice = "Se importó la copia. No se pudieron leer las claves del iPhone.";
+            notice = "Se importó la copia. No se pudieron leer las claves guardadas en el dispositivo.";
         }
     }
 
@@ -397,10 +558,15 @@ public sealed partial class Main
         ResetPlayer();
         notice = "Buscando vídeo…";
         playingEpisode = detailType == "tv" ? new(season, episode) : null;
+        playbackStartedAt = DateTimeOffset.UtcNow;
+        playbackProfileId = State.Profile.Id;
+        playbackAutoNextSeconds = AutoNext;
+        statisticsSession = Guid.NewGuid().ToString("N");
+        sourceEffectiveSeconds = previousSourcesEffectiveSeconds = 0;
         var experience = State.Data.Experience.GetValueOrDefault(State.Profile.Id);
         var saved = State.Data.PlaybackPreferences.GetValueOrDefault($"{State.Profile.Id}:{detailType}:{detail.Id}");
         var preferredProvider = PreferredProvider;
-        preferredAudio = saved?.Language ?? State.Profile.PreferredPlaybackLanguage ?? experience?.Audio ?? "en-US";
+        preferredAudio = saved?.Language ?? State.Profile.PreferredPlaybackLanguage ?? experience?.Audio ?? PlaybackLanguage.Default(detail.OriginalLanguage);
         preferredSubtitle = saved?.SubtitleLanguage ?? experience?.Subtitles ?? (detail.OriginalLanguage == "es" ? "off" : "es");
         subtitleOffset = saved?.Offset ?? 0;
         try
@@ -417,6 +583,7 @@ public sealed partial class Main
                 Select(0);
                 if (source?.Mode == PlaybackMode.Direct) _ = LoadIntroAsync(query: PlaybackQuery(), playbackSession: session, ct);
                 notice = null;
+                LoadPreferredSubtitles();
                 await OpenProviderAsync();
             }
             else
@@ -428,6 +595,13 @@ public sealed partial class Main
 
     private void Select(int index)
     {
+        if (subtitleLookup is { } lookup)
+        {
+            lookup.Cancel();
+            if (notice == SubtitleSearchNotice) notice = null;
+        }
+        previousSourcesEffectiveSeconds += sourceEffectiveSeconds;
+        sourceEffectiveSeconds = 0;
         sourceIndex = index;
         source = options[index];
         session = Guid.NewGuid().ToString("N");
@@ -450,8 +624,19 @@ public sealed partial class Main
 
     private async Task OpenNativeAsync()
     {
-        if (source is not { Mode: PlaybackMode.Direct, Url: { } url }) return;
-        try { await ProviderPlayer.OpenNativeAsync(url, CurrentPosition is { Percent: < 100 } saved ? saved.Seconds : 0); }
+        if (source is not { Mode: PlaybackMode.Direct, Url: { } url } direct || !ProviderPlayer.CanOpenNative(direct)) return;
+        var current = session;
+        var resume = CurrentPosition is { Percent: < 100 } saved ? saved.Seconds : 0;
+        try
+        {
+            await JS.InvokeVoidAsync("streamHubMobile.pausePlayer", player);
+            await ProviderPlayer.OpenNativeWithProgressAsync(direct, detail?.DisplayTitle ?? "Reproductor", resume, new(resume, (seconds, duration, ended) =>
+                InvokeAsync(async () =>
+                {
+                    await SavePlaybackProgressAsync(current, seconds * 100 / duration, ended, seconds, duration, 0);
+                    StateHasChanged();
+                })));
+        }
         catch (InvalidOperationException) { notice = "No se pudo abrir la fuente en el reproductor nativo."; }
     }
 
@@ -463,33 +648,62 @@ public sealed partial class Main
             Select(index);
             if (source?.Mode == PlaybackMode.Direct)
                 _ = LoadIntroAsync(PlaybackQuery(), session, operation?.Token ?? CancellationToken.None);
+            LoadPreferredSubtitles();
             await OpenProviderAsync();
         }
     }
 
-    private async Task LoadSubtitlesAsync()
+    private const string SubtitleSearchNotice = "Buscando subtítulos…";
+    private bool UseSubDl => SubDl.Enabled && State.IsSubtitleServiceAllowed("subdl");
+    private bool UseOpenSubtitles => OpenSubs.Enabled && State.IsSubtitleServiceAllowed("opensubtitles");
+
+    private void LoadPreferredSubtitles()
     {
-        var ct = Start();
-        notice = "Buscando subtítulos…";
+        if (source?.Mode == PlaybackMode.Direct && subtitles.Count == 0 &&
+            preferredSubtitle is "es" or "en" && (UseSubDl || UseOpenSubtitles))
+            _ = LoadSubtitlesAsync(++subtitleRevision, session, preferredSubtitle, showStatus: false);
+    }
+
+    private async Task LoadSubtitlesAsync(int revision, string playback, string language, bool showStatus = true)
+    {
+        var playbackToken = operation?.Token ?? CancellationToken.None;
+        using var lookup = new CancellationTokenSource();
+        subtitleLookup = lookup;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(playbackToken, lookup.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(35));
+        var ct = timeout.Token;
+        if (showStatus) notice = SubtitleSearchNotice;
         var query = PlaybackQuery();
+        var episode = playingEpisode;
         try
         {
-            IReadOnlyList<SubtitleCue> found = [];
-            if (SubDl.Enabled)
-                found = await SubDl.FindAsync(query, playingEpisode, ct, SubtitleLookupLanguage);
-            if (found.Count == 0 && OpenSubs.Enabled)
-            {
-                var results = await OpenSubs.SearchAsync(query, playingEpisode, SubtitleLookupLanguage, ct);
-                if (results.FirstOrDefault() is { } match) found = await OpenSubs.DownloadAsync(match, ct);
-            }
-            ct.ThrowIfCancellationRequested();
+            var (found, subDlFailed) = await MobileSubtitleLookup.FindAsync(
+                token => UseSubDl ? SubDl.FindAsync(query, episode, token, language) : Task.FromResult<IReadOnlyList<SubtitleCue>>([]),
+                async token =>
+                {
+                    if (!UseOpenSubtitles) return [];
+                    var results = await OpenSubs.SearchAsync(query, episode, language, token);
+                    return results.FirstOrDefault() is { } match ? await OpenSubs.DownloadAsync(match, token) : [];
+                }, ct);
+            if (revision != subtitleRevision || playback != session) return;
             subtitles = found;
-            notice = found.Count == 0 ? "Sin subtítulos compatibles. Comprueba las claves en Ajustes." : null;
+            if (showStatus)
+                notice = found.Count > 0 ? null : subDlFailed
+                    ? "Falló la consulta de SubDL y no se encontraron subtítulos alternativos."
+                    : "Sin subtítulos compatibles. Comprueba las claves en Ajustes.";
+            else if (found.Count > 0) StateHasChanged();
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException or OperationCanceledException or InvalidOperationException)
+        catch (OperationCanceledException) when (playbackToken.IsCancellationRequested || lookup.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException or
+            InvalidDataException or OperationCanceledException or InvalidOperationException)
         {
-            if (!ct.IsCancellationRequested) notice = "Falló la consulta de subtítulos.";
+            if (showStatus && !playbackToken.IsCancellationRequested && !lookup.IsCancellationRequested &&
+                revision == subtitleRevision && playback == session)
+                notice = "Falló la consulta de subtítulos.";
+        }
+        finally
+        {
+            if (ReferenceEquals(subtitleLookup, lookup)) subtitleLookup = null;
         }
     }
 
@@ -505,24 +719,39 @@ public sealed partial class Main
     }
 
     [JSInvokable]
-    public async Task SavePlaybackProgressAsync(string playback, double percent, bool ended,
+    public async Task<bool> SavePlaybackProgressAsync(string playback, double percent, bool ended,
         double? seconds, double? duration, double effective)
     {
-        if (source is null || detail is null || playback != session || !double.IsFinite(percent)) return;
+        if (source is null || detail is null || playback != session || playback == completedPlayback ||
+            !double.IsFinite(percent) || (!ended && percent <= 0)) return true;
+        if (ended) completedPlayback = playback;
+        if (double.IsFinite(effective) && effective is >= 0 and <= 86_400)
+            sourceEffectiveSeconds = Math.Max(sourceEffectiveSeconds, effective);
         var date = DateTimeOffset.UtcNow;
-        await State.RecordAsync(State.Profile.Id, new(LocalTitle.From(detail, detailType), playingEpisode?.Season,
-            playingEpisode?.Number, seconds is { } value && double.IsFinite(value) ? Math.Max(0, value) : 0,
-            ended ? 100 : Math.Clamp(percent, 0, 99.9), date, duration));
-        if (ended && source?.Mode == PlaybackMode.Direct) await CountDownAsync(playback);
+        try
+        {
+            await State.RecordAsync(playbackProfileId, new(LocalTitle.From(detail, detailType), playingEpisode?.Season,
+                playingEpisode?.Number, seconds is { } value && double.IsFinite(value) ? Math.Max(0, value) : 0,
+                ended ? 100 : Math.Clamp(percent, 0, 99.9), date, duration), playbackStartedAt, statisticsSession,
+                Math.Min(previousSourcesEffectiveSeconds + sourceEffectiveSeconds, 86_400));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (ended && completedPlayback == playback) completedPlayback = null;
+            return false;
+        }
+        if (ended && playback == session && source?.Mode == PlaybackMode.Direct) await CountDownAsync(playback);
+        return true;
     }
 
     private void ShowSettings()
     {
         Switch("settings");
+        profileDraftBase = State.Profile;
         profileName = State.Profile.Name;
         language = State.Profile.Language;
         region = State.Profile.Region;
-        profilePlaybackLanguage = State.Profile.PreferredPlaybackLanguage ?? "en-US";
+        initialProfilePlaybackLanguage = profilePlaybackLanguage = State.Profile.PreferredPlaybackLanguage ?? "";
         syncPairing = "";
         photoStatus = null;
     }
@@ -531,18 +760,32 @@ public sealed partial class Main
     {
         if (!int.TryParse(args.Value?.ToString(), out var id) || !State.Data.Profiles.Any(item => item.Id == id)) return;
         await State.ChangeAsync(data => data.ProfileId = id);
+        syncAddress = null;
+        syncStatus = null;
+        pendingSyncProfile = null;
         ShowSettings();
     }
 
-    private Task SaveProfileAsync() => State.ChangeAsync(data =>
+    private async Task SaveProfileAsync()
     {
-        var index = data.Profiles.FindIndex(item => item.Id == data.ProfileId);
         var name = profileName.Trim();
         var code = region.Trim().ToUpperInvariant();
-        if (index >= 0 && name.Length > 0 && code.Length == 2 && code.All(char.IsAsciiLetter))
+        if (name.Length == 0 || code.Length != 2 || !code.All(char.IsAsciiLetter)) return;
+        var id = State.Profile.Id;
+        var selectedLanguage = profilePlaybackLanguage;
+        var languageEdited = selectedLanguage != initialProfilePlaybackLanguage;
+        await State.ChangeAsync(data =>
+        {
+            var index = data.Profiles.FindIndex(item => item.Id == id);
+            if (index < 0) return;
             data.Profiles[index] = data.Profiles[index] with { Name = name, Language = language, Region = code,
-                PreferredPlaybackLanguage = profilePlaybackLanguage };
-    });
+                PreferredPlaybackLanguage = languageEdited
+                    ? (PlaybackLanguage.IsPreference(selectedLanguage) ? selectedLanguage : null)
+                    : data.Profiles[index].PreferredPlaybackLanguage };
+        });
+        if (State.Profile.Id == id && profilePlaybackLanguage == selectedLanguage)
+            initialProfilePlaybackLanguage = profilePlaybackLanguage = State.Profile.PreferredPlaybackLanguage ?? "";
+    }
 
     private async Task AddProfileAsync()
     {
@@ -550,7 +793,7 @@ public sealed partial class Main
         {
             var id = data.Profiles.Max(item => item.Id) + 1;
             data.Profiles.Add(new(id, string.IsNullOrWhiteSpace(profileName) ? $"Perfil {id}" : profileName.Trim(),
-                PreferredPlaybackLanguage: profilePlaybackLanguage));
+                PreferredPlaybackLanguage: PlaybackLanguage.IsPreference(profilePlaybackLanguage) ? profilePlaybackLanguage : null));
             data.ProfileId = id;
         });
         ShowSettings();
@@ -594,11 +837,7 @@ public sealed partial class Main
         State.Data.Providers.GetValueOrDefault(State.Profile.Id)?.FirstOrDefault(item => item.Id == id)?.Enabled ??
         (State.Data.ExtraProviders.GetValueOrDefault(State.Profile.Id)?.Contains(id) == true);
 
-    private Task ToggleFavoriteAsync(LocalTitle title) => State.ChangeAsync(data =>
-    {
-        if (!data.Favorites.TryGetValue(data.ProfileId, out var favorites)) data.Favorites[data.ProfileId] = favorites = [];
-        if (favorites.RemoveAll(item => item.Type == title.Type && item.Id == title.Id) == 0) favorites.Insert(0, title);
-    });
+    private Task ToggleFavoriteAsync(LocalTitle title) => State.ToggleFavoriteAsync(title);
 
     private async Task SaveKeysAsync()
     {
@@ -618,7 +857,7 @@ public sealed partial class Main
         }
         catch (Exception)
         {
-            notice = "El llavero de iOS no pudo guardar las claves de StreamHub.";
+            notice = "El almacenamiento seguro no pudo guardar las claves de StreamHub.";
         }
     }
 
@@ -628,6 +867,7 @@ public sealed partial class Main
 
     public void Dispose()
     {
+        subtitleLookup?.Cancel();
         syncLifetime?.Cancel();
         syncLifetime?.Dispose();
         operation?.Cancel();

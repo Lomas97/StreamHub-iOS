@@ -1,0 +1,175 @@
+@page "/ajustes"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject IProfileService Profiles
+@inject SubDlClient SubDl
+@inject OpenSubtitlesClient OpenSubtitles
+
+<PageTitle>Ajustes de mi perfil · StreamHub</PageTitle>
+
+@if (!Ready) { <CatalogSkeleton /> }
+else if (Error is not null) { <ErrorState Message="@Error" OnRetry="ReloadAsync" /> }
+else
+{
+    <div class="account-settings">
+        <header class="account-settings__hero">
+            @if (AvatarStore.Url(Profile!.AvatarImage) is { } avatar)
+            {
+                <img class="account-avatar" src="@avatar" alt="" />
+            }
+            else
+            {
+                <span class="account-avatar" aria-hidden="true">@Profile.Name.FirstOrDefault().ToString().ToUpperInvariant()</span>
+            }
+            <div>
+                <h1>Ajustes de mi perfil</h1>
+                <p>@Profile.Name</p>
+                @if (LibrarySyncLocalStore.GetConflictedName(Profile.SyncBaselineJson, Profile.Name) is { } remoteName)
+                {
+                    <p role="status">Este dispositivo conserva su nombre de perfil. En el PC principal figura como «@remoteName».</p>
+                }
+            </div>
+            <a class="btn-tv sutil" data-nav href="/perfiles">Gestionar perfiles</a>
+        </header>
+        <div class="account-settings__grid">
+        <section class="account-settings__card">
+            <h2>Actualizaciones y estado</h2>
+            <UpdateStatus ButtonClass="btn-tv sutil" ActionsClass="acciones" />
+        </section>
+        <section class="account-settings__card">
+        <h2>Idioma y región</h2>
+        <p class="account-settings__hint">Afectan a los títulos, la búsqueda y las plataformas disponibles en el catálogo.</p>
+        <div class="account-settings__fields">
+        <label>Región del catálogo
+            <select class="campo" data-nav @bind="region">
+                @foreach (var r in ProviderCatalog.Regions) { <option value="@r.Code">@r.Name</option> }
+            </select>
+        </label>
+        <label>Idioma del catálogo
+            <select class="campo" data-nav @bind="language">
+                @foreach (var l in ProviderCatalog.Languages) { <option value="@l.Code">@l.Name</option> }
+            </select>
+        </label>
+
+        </div>
+        <div class="acciones account-settings__save">
+            <button type="button" class="btn-tv primario" data-nav @onclick="Save">Guardar</button>
+            @if (saved) { <span role="status">Cambios guardados</span> }
+        </div>
+        </section>
+        <section class="account-settings__card">
+            <h2>Reproducción</h2>
+            <div class="account-settings__links">
+                <a data-nav href="/ajustes/experiencia">Personalizar experiencia</a>
+                <a data-nav href="/ajustes/reproduccion">Orden de reproducción</a>
+                <a data-nav href="/ajustes/hdfull">Cuenta de HDFull</a>
+                <a data-nav href="/proveedores">Catálogo de proveedores</a>
+            </div>
+        </section>
+        <section class="account-settings__card">
+            <h2>Subtítulos automáticos</h2>
+            <dl class="account-settings__services">
+                <div><dt>OpenSubtitles</dt><dd>@SubtitleServiceStatus(OpenSubtitles.Configured, OpenSubtitles.Enabled)</dd></div>
+                <div><dt>SubDL</dt><dd>@SubtitleServiceStatus(SubDl.Configured, SubDl.Enabled)</dd></div>
+            </dl>
+            <button type="button" class="btn-tv sutil" data-nav disabled="@checkingSubDl" @onclick="TestSubDlAsync">Comprobar SubDL</button>
+            @if (subDlStatus is not null) { <p role="status">@subDlStatus</p> }
+        </section>
+        <section class="account-settings__card">
+            <h2>StreamHub</h2>
+            <div class="account-settings__links">
+                <a data-nav data-enhance-nav="false" href="/ajustes/servidor">PC principal y copias</a>
+                <a data-nav href="/inicializacion?vista=demo">Inicializar StreamHub</a>
+                <button type="button" data-nav aria-expanded="@showBrandGallery" aria-controls="brand-gallery"
+                        @onclick="() => showBrandGallery = !showBrandGallery">
+                    @(showBrandGallery ? "Ocultar diseños mensuales" : "Ver diseños mensuales")
+                </button>
+            </div>
+            <details>
+                <summary data-nav>Créditos de datos</summary>
+                <p>Este producto utiliza la API de TMDB, que no respalda ni certifica StreamHub. Los datos de disponibilidad proceden de JustWatch.</p>
+                <a href="https://www.themoviedb.org">The Movie Database</a> · <a href="https://www.justwatch.com">JustWatch</a>
+            </details>
+        </section>
+        </div>
+        <div id="brand-gallery">
+        @if (showBrandGallery)
+        {
+            <ul class="brand-gallery brand-gallery__grid" aria-label="Diseños mensuales de StreamHub">
+                @for (var index = 0; index < MonthlyBrand.Themes.Count; index++)
+                {
+                    var theme = MonthlyBrand.Themes[index];
+                    var month = index + 1;
+                    <li class="brand-gallery__card @(month == DateTime.Today.Month ? "brand-gallery__card--current" : "")">
+                        <MonthlyBrand Month="month" />
+                        <strong>@theme.Month</strong>
+                        <small>@theme.Title</small>
+                        @if (month == DateTime.Today.Month)
+                        {
+                            <small class="brand-gallery__active">Este mes</small>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+        </div>
+    </div>
+}
+
+@code {
+    private static string SubtitleServiceStatus(bool configured, bool enabled) =>
+        enabled ? "Disponible" : configured ? "No disponible para este dispositivo" : "Falta la clave API";
+    private string region = "ES";
+    private string language = "es-ES";
+    private bool saved;
+    private bool showBrandGallery;
+    private bool checkingSubDl;
+    private string? subDlStatus;
+
+    private async Task TestSubDlAsync()
+    {
+        checkingSubDl = true;
+        subDlStatus = "Comprobando acceso a SubDL…";
+        try
+        {
+            subDlStatus = await SubDl.CheckAccountAsync(CancellationToken.None);
+        }
+        finally
+        {
+            checkingSubDl = false;
+        }
+    }
+
+    private (int Id, string Region, string Language)? loadedProfile;
+    protected override bool RefreshOnLibrarySync => true;
+
+    protected override Task LoadAsync(CancellationToken ct)
+    {
+        var profile = Profile!;
+        if (loadedProfile is not { } previous || previous.Id != profile.Id)
+        {
+            region = profile.Region;
+            language = profile.Language;
+        }
+        else
+        {
+            if (region == previous.Region) region = profile.Region;
+            if (language == previous.Language) language = profile.Language;
+        }
+        loadedProfile = (profile.Id, profile.Region, profile.Language);
+        return Task.CompletedTask;
+    }
+
+    private async Task Save()
+    {
+        var p = Profile!;
+        await Profiles.SaveAsync(new Profile
+        {
+            Id = p.Id, Name = p.Name, AvatarKey = p.AvatarKey, AvatarImage = p.AvatarImage,
+            Region = region, Language = language
+        });
+        var fresh = await Profiles.GetAsync(p.Id);
+        await Active.SetActiveAsync(fresh);
+        saved = true;
+    }
+}

@@ -1,0 +1,132 @@
+@implements IDisposable
+@inject IActiveProfileService Active
+@inject WatchlistCardState ListState
+@inject ILogger<WatchlistQuickAction> Logger
+
+@if (profileId > 0)
+{
+    <button type="button" class="quick-watchlist @(added ? "quick-watchlist--added" : "")" data-nav
+            disabled="@(!ready || busy)" aria-pressed="@(added ? "true" : "false")"
+            aria-label="@Label" title="@Label" @onclick="ToggleAsync">
+        <span aria-hidden="true">@(added ? "✓" : "+")</span>
+    </button>
+    <button type="button" class="quick-watchlist quick-viewed @(IsViewed ? "quick-watchlist--added" : "")" data-nav
+            disabled="@(!ready || busy || (WholeSeries && IsViewed))" aria-pressed="@IsViewed"
+            aria-label="@ViewedLabel" title="@ViewedLabel" @onclick="ToggleViewedAsync">
+        <span aria-hidden="true">@(IsViewed ? "✓" : "○")</span>
+    </button>
+}
+@if (failed)
+{
+    <span class="quick-watchlist-status" role="status">@failure</span>
+}
+
+@code {
+    [Parameter, EditorRequired] public int ItemId { get; set; }
+    [Parameter, EditorRequired] public string Type { get; set; } = default!;
+    [Parameter, EditorRequired] public string Title { get; set; } = default!;
+    [Parameter] public int? SeasonNumber { get; set; }
+    [Parameter] public int? EpisodeNumber { get; set; }
+    [Parameter] public bool Viewed { get; set; }
+    private (int Profile, string Type, int Id, int Season, int Episode)? loaded;
+    private int profileId;
+    private bool added, busy, failed, ready;
+    private bool watched;
+    private string failure = "";
+    private bool WholeSeries => Type == "tv" && EpisodeNumber is not > 0;
+    private bool IsViewed => watched || WholeSeries && Viewed;
+    private string ViewedLabel => WholeSeries
+        ? IsViewed ? $"Episodios emitidos de {Title} vistos" : $"Marcar episodios emitidos de {Title} como vistos"
+        : IsViewed ? $"Desmarcar {Title} como visto" : $"Marcar {Title} como visto";
+    private string Label => added ? $"Quitar {Title} de Mi lista" : $"Añadir {Title} a Mi lista";
+
+    protected override void OnInitialized()
+    {
+        ListState.Changed += OnListChanged;
+        ListState.ViewedChanged += OnViewedChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        profileId = Active.Current?.Id ?? 0;
+        var key = (Profile: profileId, Type, Id: ItemId, Season: SeasonNumber ?? 0, Episode: EpisodeNumber ?? 0);
+        if (loaded == key || profileId == 0) return;
+        loaded = key;
+        ready = false;
+        watched = false;
+        failed = false;
+        try
+        {
+            var saved = await ListState.ContainsAsync(key.Profile, key.Type, key.Id);
+            var seen = !WholeSeries && await ListState.IsWatchedAsync(key.Profile, key.Type, key.Id, key.Season, key.Episode);
+            if (loaded == key && !ready) { added = saved; watched = seen; ready = true; }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "No se pudo consultar Mi lista para el perfil {ProfileId}.", key.Profile);
+        }
+    }
+
+    private async Task ToggleAsync()
+    {
+        if (busy || !ready) return;
+        busy = true;
+        failed = false;
+        try { await ListState.ToggleAsync(profileId, ItemId, Type); }
+        catch (Exception ex)
+        {
+            failed = true;
+            failure = "No se pudo actualizar Mi lista.";
+            Logger.LogWarning(ex, "No se pudo actualizar Mi lista para {Type} {Id}.", Type, ItemId);
+        }
+        finally { busy = false; }
+    }
+
+    private async Task ToggleViewedAsync()
+    {
+        if (busy || !ready || loaded is not { } key) return;
+        busy = true;
+        failed = false;
+        var target = !IsViewed;
+        try
+        {
+            await ListState.SetWatchedAsync(key.Profile, key.Type, key.Id, key.Season, key.Episode, target, Active.Language);
+            if (loaded == key) watched = target;
+        }
+        catch (Exception ex)
+        {
+            failed = true;
+            failure = "No se pudo cambiar la marca de visto.";
+            Logger.LogWarning(ex, "No se pudo cambiar la marca de visto para {Type} {Id}.", key.Type, key.Id);
+        }
+        finally { busy = false; }
+    }
+
+    private void OnViewedChanged(int profile, string type, int id)
+    {
+        if (WholeSeries || loaded is not { } key || key.Profile != profile || key.Type != type || key.Id != id) return;
+        _ = InvokeAsync(async () =>
+        {
+            try
+            {
+                var updated = await ListState.IsWatchedAsync(profile, type, id, key.Season, key.Episode);
+                if (loaded == key) { watched = updated; StateHasChanged(); }
+            }
+            catch (Exception ex) { Logger.LogWarning(ex, "No se pudo actualizar la marca de visto."); }
+        });
+    }
+
+    private void OnListChanged(int profile, string type, int id, bool saved)
+    {
+        if (profile != profileId || type != Type || id != ItemId) return;
+        added = saved;
+        ready = true;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        ListState.Changed -= OnListChanged;
+        ListState.ViewedChanged -= OnViewedChanged;
+    }
+}

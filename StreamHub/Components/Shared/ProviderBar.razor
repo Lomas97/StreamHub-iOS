@@ -1,0 +1,26 @@
+@inject IConfiguration Configuration
+<nav class="barra" aria-label="Plataformas">
+    <button type="button" class="chip @(Selected is null ? "activo" : "")" data-nav @onclick="() => Select(null)">Todas</button>
+    @foreach (var p in ProviderCatalog.All)
+    {
+        <button type="button" class="chip @(Selected?.Key == p.Key ? "activo" : "")" data-nav title="@p.Name" @onclick="() => Select(p)">
+            @if (p.Logo is not null) { <img class="logo" src="https://image.tmdb.org/t/p/w92@(p.Logo)" alt="" /> }
+            @p.Name
+        </button>
+    }
+    @if (Configuration.GetValue("Features:PersonalShortcuts", true))
+    {
+    <button type="button" class="chip wow-desktop-viewer" data-nav data-desktop-wow>
+        <img class="logo" src="https://dr56wvhu2c8zo.cloudfront.net/worldofwonder/assets/f68f662d-49e6-461b-a77b-e602c44fa52b.png"
+             alt="" referrerpolicy="no-referrer" />
+        Drag Queens
+    </button>
+    }
+</nav>
+
+@code {
+    [Parameter] public PlatformInfo? Selected { get; set; }
+    [Parameter] public EventCallback<PlatformInfo?> OnSelect { get; set; }
+
+    private Task Select(PlatformInfo? p) => OnSelect.InvokeAsync(p);
+}

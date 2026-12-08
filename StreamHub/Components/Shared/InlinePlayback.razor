@@ -1,0 +1,1080 @@
+@implements IDisposable
+@inject MediaSources Sources
+@inject ILogger<InlinePlayback> Logger
+@inject SubDlClient Subtitles
+@inject OpenSubtitlesClient OpenSubtitles
+@inject IProgressService Progress
+@inject IProfileService Profiles
+@inject WatchlistCardState WatchlistCards
+@inject ProviderPreferences ProviderSettings
+@inject RemoteConfiguration Remote
+@inject ProviderMeasurements ProviderStats
+@inject ProfileExperienceStore Experience
+@inject IJSRuntime JS
+@inject Microsoft.AspNetCore.Components.Server.ProtectedBrowserStorage.ProtectedLocalStorage PreferencesStorage
+
+<section class="inline-playback @(cinemaMode ? "inline-playback--cinema" : "")" aria-label="Reproducción" @ref="playerSection" data-nav tabindex="0"
+         data-playback-title="@Query.Title" data-playback-profile="@ProfileId" data-playback-tmdb="@Query.TmdbId" data-playback-type="@Query.MediaType"
+         data-playback-season="@Episode?.Season" data-playback-episode="@Episode?.Number"
+         data-playback-session="@playbackSession" data-resume-percent="@resumePercent.ToString(System.Globalization.CultureInfo.InvariantCulture)"
+         data-resume-seconds="@resumeSeconds?.ToString(System.Globalization.CultureInfo.InvariantCulture)">
+    <header class="player-heading">
+        @HeaderContent
+        <div class="player-source-actions">
+    @if (options.Count > 0)
+    {
+        <label class="player-picker">Proveedor y servidor
+            <select class="campo" data-nav @onchange="SelectSourceFromMenu">
+                @if (current is null)
+                {
+                    <option value="">Selecciona un servidor</option>
+                }
+                @foreach (var language in menuLanguages)
+                {
+                    var group = Order(options, language).Where(source => !HasUnknownEmbedAudio(source))
+                        .OrderBy(source => StartupPriority(source.SourceId)).ToArray();
+                    if (group.Length == 0)
+                        continue;
+                    <optgroup label="@LanguageLabel(language)">
+                        @foreach (var option in group)
+                        {
+                            <option value="@($"{language}:{options.IndexOf(option)}")"
+                                    selected="@(current == option && playbackLanguage == language)">@SourceLabel(option)</option>
+                        }
+                    </optgroup>
+                }
+                @if (options.Any(HasUnknownEmbedAudio))
+                {
+                    <optgroup label="Versión original">
+                        @foreach (var source in options.Where(HasUnknownEmbedAudio))
+                        {
+                            <option value="@($"unknown:{options.IndexOf(source)}")" selected="@(current == source)">@SourceLabel(source)</option>
+                        }
+                    </optgroup>
+                }
+            </select>
+        </label>
+    }
+            @if (Query.TmdbId is > 0 && (Query.MediaType == "movie" || Episode is { Season: >= 0, Number: > 0 }))
+            {
+                <button type="button" class="btn-tv sutil player-icon desktop-vivarium-button" data-nav data-desktop-vivarium
+                        data-title="@Query.Title" data-original-title="@Query.OriginalTitle"
+                        data-season="@Episode?.Season" data-episode="@Episode?.Number"
+                        title="Abrir en Vivarium" aria-label="Abrir en Vivarium">
+                    <img src="/vivarium.ico" alt="" width="22" height="22" />
+                </button>
+            }
+        </div>
+    </header>
+    <div class="inline-playback-screen">
+    @if (current is { Url: { } url, Mode: PlaybackMode.Direct })
+    {
+        var hls = current.Format == StreamType.Hls || url.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
+        var castMime = CastMediaSource.ContentType(url, current.Format);
+        <video @key="url" src="@(hls ? null : url)" data-hls-url="@(hls ? url.AbsoluteUri : null)"
+               data-cast-media="@(castMime is null ? null : url.AbsoluteUri)" data-cast-mime="@castMime"
+               controls playsinline autoplay preload="metadata" @onerror="() => OnPlaybackErrorAsync(url)">
+            @if (activeSubtitles.Count > 0)
+            {
+                var track = SubtitleTrack();
+                <track @key="track" kind="subtitles" label="@subtitleSource" srclang="@subtitleLanguage" src="@track" default />
+            }
+        </video>
+    }
+    else if (current is { Mode: PlaybackMode.Embed } pendingEmbed && !desktopHostChecked &&
+        (pendingEmbed.HasDocumentedEmbed || !pendingEmbed.Sandbox && pendingEmbed.SourceId != VidRiftSource.ProviderId))
+    {
+        <div class="inline-playback-placeholder" role="status">Preparando reproductor…</div>
+    }
+    else if (current is { Url: { } embed, Mode: PlaybackMode.Embed } source)
+    {
+        <iframe @key="(embed, SandboxAttribute(source), playbackLanguage)" src="@FrameUrl(source, embed)" title="Reproductor" tabindex="0" data-player-frame data-nav
+                name="@(source.SourceId == KoddoSource.ProviderId ? "streamhub-koddo" : null)"
+                data-vidrift="@(source.SourceId == VidRiftSource.ProviderId ? "true" : null)"
+                data-playback-language="@playbackLanguage" data-original-language="@Query.OriginalLanguage"
+                data-subtitle-language="@subtitleLanguage"
+                sandbox="@SandboxAttribute(source)"
+                allow="autoplay; fullscreen; encrypted-media; picture-in-picture; camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'"
+                allowfullscreen referrerpolicy="strict-origin-when-cross-origin" @onerror="() => OnPlaybackErrorAsync(embed)"></iframe>
+    }
+    else
+    {
+        <div class="inline-playback-placeholder" role="status">
+            @(loading ? "Buscando vídeo…" : "No hay un vídeo disponible en el idioma elegido.")
+        </div>
+    }
+
+    @if (current is not null)
+    {
+        <div class="player-fullscreen-edge" aria-hidden="true"></div>
+        <button type="button" class="btn-tv player-exit-fullscreen" tabindex="-1" data-player-exit>Salir de pantalla completa</button>
+    }
+    @if (current?.SourceId == VidRiftSource.ProviderId && activeSubtitles.Count > 0)
+    {
+        <div @key="activeSubtitles" class="subdl-captions" data-subdl-cues="@System.Text.Json.JsonSerializer.Serialize(activeSubtitles, System.Text.Json.JsonSerializerOptions.Web)">
+            <span></span>
+        </div>
+    }
+    </div>
+    @if (nextCountdown > 0)
+    {
+        <div class="player-toolbar" role="status">
+            <span>Siguiente episodio en @nextCountdown s</span>
+            <button type="button" class="btn-tv sutil" data-nav @onclick="CancelCountdown">Cancelar</button>
+        </div>
+    }
+
+    <div class="player-toolbar">
+        @if (current is not null)
+        {
+            <button type="button" class="btn-tv sutil player-icon" data-nav data-player-fullscreen title="Pantalla completa" aria-label="Pantalla completa">⛶</button>
+        }
+        @if (current is not null)
+        {
+            <button type="button" class="btn-tv sutil player-icon" data-nav aria-pressed="@cinemaMode" @onclick="() => cinemaMode = !cinemaMode"
+                    title="Modo cine" aria-label="Modo cine">▣
+            </button>
+        }
+        @if (current?.Mode == PlaybackMode.Direct)
+        {
+            <label data-player-quality-label hidden>Calidad <select class="campo" data-nav data-player-quality></select></label>
+            <button type="button" class="btn-tv sutil" data-nav data-airplay hidden>AirPlay</button>
+            <button type="button" class="btn-tv sutil" data-nav data-chromecast hidden>Enviar a la TV</button>
+            <button type="button" class="btn-tv sutil" data-nav data-chromecast-stop hidden>Desconectar Chromecast</button>
+            <button type="button" class="btn-tv sutil" data-nav data-cast-browser hidden>Abrir en el navegador para usar Chromecast</button>
+        }
+        <button type="button" class="btn-tv sutil" data-nav disabled="@downloadingSubtitles" @onclick="DownloadSubtitlesAsync">
+            @(downloadingSubtitles ? "Buscando subtítulos…" : "Descargar subtítulos")
+        </button>
+        @if (enableSegments && current?.Mode == PlaybackMode.Direct && ProfileId > 0 && Query.TmdbId is > 0)
+        {
+            <PlaybackChapters ProfileId="ProfileId" TmdbId="Query.TmdbId.Value" MediaType="@Query.MediaType" ImdbId="@Query.ImdbId" Episode="Episode" />
+        }
+        @if (OnNextEpisode.HasDelegate)
+        {
+            <button type="button" class="btn-tv sutil player-icon" data-nav @onclick="OnNextEpisode" title="Siguiente episodio" aria-label="Siguiente episodio">⏭</button>
+        }
+        @if (OnMoreInformation.HasDelegate)
+        {
+            <button type="button" class="btn-tv sutil" data-nav aria-expanded="@ShowInformation" @onclick="OnMoreInformation">
+                @(ShowInformation ? "Ocultar información" : "Más información")
+            </button>
+        }
+    </div>
+    @if (current?.Mode == PlaybackMode.Direct)
+    {
+        <p class="catalog-note native-wait" data-player-buffering role="status" hidden></p>
+        <p class="catalog-note" data-cast-status role="status" hidden></p>
+    }
+    @if (subtitleDownloadStatus is not null) { <p role="status" class="catalog-note">@subtitleDownloadStatus</p> }
+    <div class="player-extra" hidden="@(!ShowInformation)">
+    @if (current?.SourceId == VidRiftSource.ProviderId)
+    {
+        <div class="player-tracks" data-vidrift-controls>
+            <label hidden>Audio <select data-nav data-vidrift-field="audio"></select></label>
+            <label hidden>Subtítulos <select data-nav data-vidrift-field="subtitle"></select></label>
+            <label hidden>Versión <select data-nav data-vidrift-field="source"></select></label>
+            <label hidden>Servidor de VidRift <select data-nav data-vidrift-field="server"></select></label>
+            <p data-vidrift-status role="status">Esperando las pistas de VidRift…</p>
+            @if (activeSubtitles.Count > 0)
+            {
+                <label><input type="checkbox" checked="@(localSubtitles.Count > 0)" data-subdl-enabled
+                              data-local-subtitles="@(localSubtitles.Count > 0 ? "true" : null)" /> @subtitleSource</label>
+            }
+            else if (automaticSubtitleStatus is not null)
+            {
+                <small role="status">@automaticSubtitleStatus</small>
+            }
+            <details>
+                <summary>Archivo de subtítulos</summary>
+                <InputFile aria-label="Archivo de subtítulos" accept=".srt,.vtt" OnChange="LoadSubtitleFileAsync" />
+            </details>
+            @if (subtitleFileError is not null)
+            {
+                <p role="alert">@subtitleFileError</p>
+            }
+        </div>
+    }
+    @if (current?.Mode == PlaybackMode.Direct || current?.SourceId == VidRiftSource.ProviderId)
+    {
+        <details class="subtitle-tools">
+            <summary>Subtítulos de StreamHub</summary>
+            <label>Idioma
+                <select class="campo" data-nav value="@subtitleLanguage" @onchange="ChangeSubtitleLanguageAsync">
+                    <option value="off">Desactivados</option>
+                    <option value="es">Español</option>
+                    <option value="en">Inglés</option>
+                    <option value="fr">Francés</option>
+                    <option value="pt">Portugués</option>
+                </select>
+            </label>
+            @if (subtitleLanguage != "off" && (subtitleMatches.Count > 0 || UseSubDl))
+            {
+                <label>Versión de subtítulos
+                    <select class="campo" data-nav value="@selectedSubtitle" @onchange="SelectSubtitleAsync">
+                        <option value="">Selección automática</option>
+                        @foreach (var option in subtitleMatches)
+                        {
+                            <option value="@option.FileId">@option.Label</option>
+                        }
+                        @if (UseSubDl)
+                        {
+                            <option value="subdl">Buscar en SubDL</option>
+                        }
+                    </select>
+                </label>
+            }
+            @if (activeSubtitles.Count > 0)
+            {
+                <label>Desfase en segundos
+                    <input class="campo" type="number" min="-30" max="30" step="0.25"
+                           data-subtitle-offset @bind="subtitleOffset" @bind:after="SavePreferencesAsync" />
+                </label>
+            }
+            @if ((current?.Mode == PlaybackMode.Direct || activeSubtitles.Count > 0) && automaticSubtitleStatus is not null)
+            {
+                <p role="status">@automaticSubtitleStatus</p>
+            }
+        </details>
+    }
+
+    </div>
+</section>
+
+@if (Query.TmdbId is > 0)
+{
+    var streamRequest = new StreamRequest(Query.TmdbId.Value, Query.MediaType, Episode?.Season, Episode?.Number);
+    <ResolvedStreams @key="streamRequest" Request="streamRequest" />
+}
+<style>
+    .series-watch:has(.inline-playback--cinema) { grid-template-columns: minmax(0, 1fr); }
+    .series-watch:has(.inline-playback--cinema) .episode-browser { display: none; }
+    .inline-playback--cinema .inline-playback-screen { background: #000; border-radius: 12px; }
+    .inline-playback--cinema :is(video, iframe) { max-height: 82vh; }
+    .inline-playback { margin: .75rem 0 1rem; }
+    .player-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .65rem 1.25rem; margin-bottom: .65rem; }
+    .player-source-actions { display: flex; flex-wrap: nowrap; align-items: end; gap: .5rem; margin-inline-start: auto; min-width: 0; max-width: 100%; }
+    .player-heading .player-picker { display: grid; gap: .25rem; min-width: 0; margin: 0; flex: 1 1 auto; }
+    .player-heading select { width: min(22rem, 65vw); max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+    .player-icon { display: inline-grid; place-items: center; min-width: 2.6rem; min-height: 2.6rem; line-height: 1; }
+    .player-source-actions .desktop-vivarium-button { display: none; flex: 0 0 auto; margin: 0; }
+    html[data-streamhub-desktop] .player-source-actions .desktop-vivarium-button { display: inline-grid; }
+    .inline-playback video, .inline-playback iframe, .inline-playback-placeholder {
+        display: block; width: 100%; max-height: 75vh; aspect-ratio: 16 / 9;
+        border: 0; border-radius: 12px; background: #000;
+    }
+    .inline-playback-placeholder { display: grid; place-items: center; color: #fff; padding: 1rem; text-align: center; }
+    .inline-playback button { margin-top: .5rem; }
+    .player-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem; margin-top: .75rem; }
+    .player-toolbar button { margin: 0; }
+    .player-toolbar .player-picker { margin: 0; flex: 1 1 16rem; }
+    .player-extra { margin-top: 1rem; padding: 1rem; border-radius: .7rem; background: var(--surface); }
+    .inline-playback-screen { position: relative; }
+    .inline-playback-screen:fullscreen { background: #000; }
+    .subdl-captions { position: absolute; inset: auto 8% 12%; text-align: center; pointer-events: none; color: white; font-size: clamp(1rem, 2.4vw, 2.35rem); line-height: 1.3; }
+    .subdl-captions span { white-space: pre-line; background: #000d; box-shadow: .25em 0 #000d, -.25em 0 #000d; }
+    .subdl-captions span:empty { display: none; }
+    .inline-playback-screen:fullscreen :is(iframe, video) { width: 100%; height: 100%; max-height: none; border-radius: 0; }
+    .player-tracks { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem .85rem; margin-top: .7rem; }
+    .player-tracks select { display: block; max-width: 100%; }
+    .player-tracks p { margin: 0; }
+    .player-tracks p:empty { display: none; }
+    .player-source, .player-picker { font-size: .94rem; }
+    .player-source { margin: .65rem 0 0; opacity: .8; }
+    .player-picker { display: block; margin: .7rem 0; max-width: 30rem; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public SourceQuery Query { get; set; } = default!;
+    [Parameter] public string? ProfilePlaybackLanguage { get; set; }
+    [Parameter] public RenderFragment? HeaderContent { get; set; }
+    [Parameter] public SourceEpisode? Episode { get; set; }
+    [Parameter] public bool ShowInformation { get; set; }
+    [Parameter] public EventCallback OnMoreInformation { get; set; }
+
+    [Parameter] public int ProfileId { get; set; }
+    [Parameter] public EventCallback OnNextEpisode { get; set; }
+    [Parameter] public EventCallback OnEpisodeCompleted { get; set; }
+
+    private sealed record SeriesPlaybackPreferences(string? ProviderId, string? Language, string? SubtitleLanguage, double Offset);
+    private SeriesPlaybackPreferences? seriesPreferences;
+    private string? profileSubtitlePreference;
+    private string? preferencesKey;
+    private ElementReference playerSection;
+    private DotNetObjectReference<InlinePlayback>? progressCallback;
+    private string playbackSession = "";
+    private DateTime playbackStartedAt;
+    private double resumePercent;
+    private double? resumeSeconds;
+    private int autoNextDelay = 5;
+    private int nextCountdown;
+    private CancellationTokenSource? countdown;
+    private bool ended;
+    private bool cinemaMode;
+    private bool enableSegments;
+    private Dictionary<string, int> configuredProviderOrder = [];
+    private int previousProfileId;
+
+    private SourceQuery? previousQuery;
+    private bool desktopHost;
+    private bool desktopHostChecked;
+    private SourceEpisode? previousEpisode;
+    private CancellationTokenSource? request;
+    private readonly List<PlaybackSource> options = [];
+    private static readonly string[] menuLanguages = ["en-US", "es-ES", "es-MX"];
+    private string playbackLanguage = "en-US";
+    private IReadOnlyList<SubtitleCue> externalSubtitles = [];
+    private IReadOnlyList<SubtitleCue> localSubtitles = [];
+    private IReadOnlyList<SubtitleCue> activeSubtitles => localSubtitles.Count > 0 ? localSubtitles : externalSubtitles;
+    private string? subtitleFileError;
+    private string? subtitleDownloadStatus;
+    private bool downloadingSubtitles;
+    private string? automaticSubtitleStatus;
+    private IReadOnlyList<OpenSubtitle> subtitleMatches = [];
+    private string subtitleLanguage = "es";
+    private string selectedSubtitle = "";
+    private string subtitleSource = "Subtítulos en español";
+    private double subtitleOffset;
+    private int subtitleVersion;
+    private PlaybackSource? current;
+    private readonly HashSet<Uri> attempted = [];
+    private bool loading;
+    private ProviderPreference[]? profileProviderPreferences;
+    private bool UseSubDl => Subtitles.Enabled && profileProviderPreferences is { } choices && ProviderPreferences.Allows(choices, "subdl");
+    private bool UseOpenSubtitles => OpenSubtitles.Enabled && profileProviderPreferences is { } choices &&
+        ProviderPreferences.Allows(choices, "opensubtitles");
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Query == previousQuery && Episode == previousEpisode && ProfileId == previousProfileId)
+            return;
+
+        var query = Query;
+        var episode = Episode;
+        previousQuery = query;
+        previousProfileId = ProfileId;
+        profileProviderPreferences = null;
+        preferencesKey = null;
+        seriesPreferences = null;
+        profileSubtitlePreference = null;
+        configuredProviderOrder = [];
+        playbackSession = Guid.NewGuid().ToString("N");
+        playbackStartedAt = DateTime.UtcNow;
+        resumePercent = 0;
+        resumeSeconds = null;
+        CancelCountdown();
+        ended = false;
+        previousEpisode = episode;
+        playbackLanguage = query.Language;
+        request?.Cancel();
+        using var pending = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        request = pending;
+        options.Clear();
+        externalSubtitles = [];
+        localSubtitles = [];
+        subtitleFileError = null;
+        subtitleDownloadStatus = null;
+        ResetSubtitlePreference();
+        subtitleOffset = 0;
+        current = null;
+        attempted.Clear();
+        loading = true;
+        var providers = Sources.For(query.MediaType);
+        try
+        {
+            await LoadPlaybackPreferencesAsync(query, episode, pending);
+            if (request != pending || pending.IsCancellationRequested) return;
+            var profileOrder = await ProviderSettings.GetAsync(ProfileId);
+            if (request != pending || pending.IsCancellationRequested) return;
+            profileProviderPreferences = profileOrder;
+            var subtitleSearch = subtitleLanguage != "off" && (UseOpenSubtitles || UseSubDl)
+                ? LoadSubtitlesAsync(query, episode, subtitleVersion, pending.Token)
+                : Task.CompletedTask;
+            configuredProviderOrder = profileOrder.Select((item, index) => (item.Id, index)).GroupBy(entry => entry.Id)
+                .ToDictionary(group => group.Key, group => group.First().index);
+            var sourceQuery = query with { Language = playbackLanguage };
+            var ordered = ProviderPreferences.Order(providers, profileOrder, Remote)
+                .OrderBy(provider => StartupPriority(provider.Id)).ToArray();
+            var pendingProviders = ordered.Select(provider =>
+                (provider, task: LoadProviderAsync(provider, sourceQuery, episode, pending))).ToArray();
+            foreach (var entry in pendingProviders)
+            {
+                await entry.task;
+                var id = entry.provider.Id;
+                if (request != pending || pending.IsCancellationRequested || current is not null ||
+                    (ProviderPriority(id) == 2 && id != seriesPreferences?.ProviderId && !configuredProviderOrder.ContainsKey(id)))
+                    continue;
+                if (Order(options, playbackLanguage).FirstOrDefault(option => option.SourceId == id &&
+                    !attempted.Contains(option.Url!) && (!IsStreamplay(option.Url!) ||
+                    HDFullPlaybackSelection.Resolution(option.Quality) > 0)) is { } first)
+                {
+                    SelectSource(first);
+                    await InvokeAsync(StateHasChanged);
+                }
+            }
+            await subtitleSearch;
+        }
+        catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
+        finally
+        {
+            if (request == pending)
+            {
+                loading = false;
+                request = null;
+                if (current is null)
+                    SelectNext(allowStreamplay: true);
+            }
+        }
+    }
+
+    private async Task LoadSubtitleFileAsync(InputFileChangeEventArgs args)
+    {
+        const int maxSize = 2 * 1024 * 1024;
+        var file = args.File;
+        var query = previousQuery;
+        var episode = previousEpisode;
+        if (file.Size > maxSize || Path.GetExtension(file.Name).ToLowerInvariant() is not (".srt" or ".vtt"))
+        {
+            subtitleFileError = "Elige un archivo SRT o VTT de hasta 2 MB.";
+            return;
+        }
+
+        try
+        {
+            using var text = new StreamReader(file.OpenReadStream(maxSize));
+            var parsed = SubDlClient.Parse(await text.ReadToEndAsync());
+            if (query != previousQuery || episode != previousEpisode)
+                return;
+            subtitleFileError = parsed.Count == 0 ? "El archivo no contiene subtítulos con tiempos válidos." : null;
+            if (parsed.Count > 0)
+            {
+                localSubtitles = parsed;
+                subtitleSource = "Subtítulos del archivo";
+            }
+        }
+        catch (IOException)
+        {
+            if (query == previousQuery && episode == previousEpisode)
+                subtitleFileError = "No se pudo leer el archivo de subtítulos.";
+        }
+    }
+
+    private async Task LoadSubtitlesAsync(SourceQuery query, SourceEpisode? episode, int version, CancellationToken ct)
+    {
+        var matchLanguage = subtitleLanguage;
+        var errors = new List<string>();
+        try
+        {
+            if (UseOpenSubtitles)
+            {
+                try
+                {
+                    var matches = await OpenSubtitles.SearchAsync(query, episode, matchLanguage, ct);
+                    if (version != subtitleVersion) return;
+                    subtitleMatches = matches;
+                    foreach (var preferred in matches.Take(3))
+                    {
+                        try
+                        {
+                            var cues = await OpenSubtitles.DownloadAsync(preferred, ct);
+                            if (version != subtitleVersion) return;
+                            if (cues.Count == 0) continue;
+                            externalSubtitles = cues;
+                            selectedSubtitle = preferred.FileId.ToString();
+                            subtitleSource = "Subtítulos de OpenSubtitles";
+                            automaticSubtitleStatus = null;
+                            StateHasChanged();
+                            return;
+                        }
+                        catch (OpenSubtitleFileException ex)
+                        {
+                            errors.Add(SubtitleFailure("OpenSubtitles", ex));
+                        }
+                    }
+                    if (matches.Count == 0)
+                        errors.Add("OpenSubtitles no encontró resultados.");
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    errors.Add(SubtitleFailure("OpenSubtitles", ex));
+                }
+            }
+            if (UseSubDl)
+            {
+                var cues = await Subtitles.FindAsync(query, episode, ct, matchLanguage);
+                if (version != subtitleVersion) return;
+                externalSubtitles = cues;
+                if (cues.Count > 0)
+                {
+                    selectedSubtitle = "subdl";
+                    subtitleSource = "Subtítulos de SubDL";
+                }
+                else
+                    errors.Add("SubDL no encontró un archivo compatible.");
+            }
+            if (version == subtitleVersion)
+            {
+                automaticSubtitleStatus = errors.Count == 0 ? null : string.Join(" ", errors);
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (version == subtitleVersion && !ct.IsCancellationRequested)
+            {
+                errors.Add(SubtitleFailure("SubDL", ex));
+                automaticSubtitleStatus = string.Join(" ", errors);
+                StateHasChanged();
+            }
+        }
+    }
+
+    private async Task DownloadSubtitlesAsync()
+    {
+        if (downloadingSubtitles || previousQuery is not { } query) return;
+        var episode = previousEpisode;
+        var language = subtitleLanguage == "off" ? "es" : subtitleLanguage;
+        var version = ++subtitleVersion;
+        downloadingSubtitles = true;
+        subtitleDownloadStatus = null;
+        subtitleLanguage = language;
+        localSubtitles = [];
+        externalSubtitles = [];
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        try
+        {
+            await LoadSubtitlesAsync(query, episode, version, timeout.Token);
+            if (version != subtitleVersion) return;
+            if (externalSubtitles.Count == 0)
+            {
+                subtitleDownloadStatus = timeout.IsCancellationRequested ? "La búsqueda de subtítulos agotó el tiempo." :
+                    automaticSubtitleStatus ?? "No hay subtítulos disponibles. Comprueba los proveedores en Ajustes.";
+                return;
+            }
+
+            localSubtitles = externalSubtitles;
+            var file = episode is null ? $"{query.TmdbId}-{language}.vtt" :
+                $"{query.TmdbId}-T{episode.Season:00}E{episode.Number:00}-{language}.vtt";
+            var savedInDocuments = await JS.InvokeAsync<bool>("streamHubSaveSubtitle", file, SubtitleTrack());
+            if (version == subtitleVersion)
+            {
+                var folder = savedInDocuments ? " en Documentos/subtitulos" : "";
+                subtitleDownloadStatus = current?.Mode == PlaybackMode.Embed && current.SourceId != VidRiftSource.ProviderId
+                    ? $"Subtítulos descargados{folder}. Selecciona el archivo VTT en el reproductor del proveedor."
+                    : $"Subtítulos descargados{folder} y seleccionados.";
+            }
+        }
+        catch (JSException)
+        {
+            if (version == subtitleVersion) subtitleDownloadStatus = "No se pudo guardar el archivo de subtítulos.";
+        }
+        finally { downloadingSubtitles = false; }
+    }
+
+    private async Task ChangeSubtitleLanguageAsync(ChangeEventArgs args)
+    {
+        if (args.Value?.ToString() is not ("off" or "es" or "en" or "fr" or "pt") || previousQuery is not { } query)
+            return;
+        subtitleLanguage = args.Value!.ToString()!;
+        await SavePreferencesAsync();
+        subtitleMatches = [];
+        externalSubtitles = [];
+        localSubtitles = [];
+        selectedSubtitle = "";
+        var version = ++subtitleVersion;
+        if (subtitleLanguage == "off")
+        {
+            automaticSubtitleStatus = null;
+            return;
+        }
+        automaticSubtitleStatus = "Buscando subtítulos…";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await LoadSubtitlesAsync(query, previousEpisode, version, timeout.Token);
+    }
+
+    private async Task SelectSubtitleAsync(ChangeEventArgs args)
+    {
+        if (previousQuery is not { } query || subtitleLanguage == "off") return;
+        var selection = args.Value?.ToString() ?? "";
+        var episode = previousEpisode;
+        var version = ++subtitleVersion;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        if (selection.Length == 0)
+        {
+            await LoadSubtitlesAsync(query, episode, version, timeout.Token);
+            return;
+        }
+        try
+        {
+            var match = subtitleMatches.FirstOrDefault(item => item.FileId.ToString() == selection);
+            var cues = match is not null && UseOpenSubtitles ? await OpenSubtitles.DownloadAsync(match, timeout.Token) :
+                selection == "subdl" && UseSubDl ? await Subtitles.FindAsync(query, episode, timeout.Token, subtitleLanguage) : [];
+            if (version != subtitleVersion) return;
+            if (cues.Count == 0) throw new InvalidDataException("La versión seleccionada no devolvió subtítulos utilizables.");
+            localSubtitles = [];
+            externalSubtitles = cues;
+            selectedSubtitle = selection;
+            subtitleSource = match is null ? "Subtítulos de SubDL" : "Subtítulos de OpenSubtitles";
+            automaticSubtitleStatus = null;
+        }
+        catch (Exception ex)
+        {
+            if (version == subtitleVersion)
+                automaticSubtitleStatus = SubtitleFailure(selection == "subdl" ? "SubDL" : "OpenSubtitles", ex);
+        }
+    }
+
+    private string SubtitleFailure(string provider, Exception error)
+    {
+        Logger.LogWarning("Subtítulos: {Provider}; fallo={Failure}", provider, error.GetType().Name);
+        return error is InvalidDataException or OpenSubtitleFileException ? error.Message :
+            $"No se pudo consultar {provider} o descargar el archivo.";
+    }
+
+    private string SubtitleTrack() => SubDlClient.WebVttUrl(activeSubtitles, subtitleOffset);
+
+    private async Task LoadProviderAsync(IMediaSourceProvider provider, SourceQuery query,
+        SourceEpisode? episode, CancellationTokenSource pending)
+    {
+        var status = "";
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var success = false;
+        var failed = false;
+        var transientFailure = false;
+        var acquired = false;
+        using var providerTimeout = CancellationTokenSource.CreateLinkedTokenSource(pending.Token);
+        try
+        {
+            await ProviderStats.SearchSlots.WaitAsync(pending.Token);
+            acquired = true;
+            if (ProviderStats.IsCoolingDown(provider.Id)) return;
+            providerTimeout.CancelAfter(TimeSpan.FromSeconds(Remote.For(provider.Id)?.TimeoutSeconds ?? 15));
+            var matches = await SearchWithRetryAsync(provider, query, providerTimeout.Token);
+            var found = new List<PlaybackSource>();
+            string? diagnostic = null;
+            foreach (var match in matches)
+            {
+                providerTimeout.Token.ThrowIfCancellationRequested();
+                try
+                {
+                    var playback = await provider.GetPlaybackAsync(match, episode, providerTimeout.Token);
+                    diagnostic = playback.Diagnostic ?? diagnostic;
+                    found.AddRange(playback.Options.Select(option => option with { SourceId = provider.Id }));
+                    if (Order(found, query.Language).Count > 0)
+                        break;
+                }
+                catch (HDFullException ex) when (ex.Failure is HDFullFailure.NotFound or HDFullFailure.Parse)
+                {
+                    diagnostic ??= ex.Message;
+                    Logger.LogInformation("Ficha sin vídeo en {Provider}. Temporada={Season}; episodio={Episode}; motivo={Failure}",
+                        provider.Id, episode?.Season, episode?.Number, ex.Failure);
+                }
+            }
+
+            if (request != pending || pending.IsCancellationRequested)
+                return;
+            var ready = Order(found, query.Language);
+            success = ready.Count > 0;
+            status = success ? $"{ready.Count} fuente(s)." :
+                diagnostic ?? (matches.Count == 0 ? "La búsqueda no encontró una ficha coincidente." :
+                    $"La ficha no tiene fuentes compatibles en {HDFullPlaybackSelection.Label(query.Language)}." +
+                    (found.Count == 0 ? "" : $" Versiones detectadas: {found.Count}."));
+            var seen = options.ToHashSet();
+            options.AddRange(found.Where(option => option.Url is not null && option.Mode != PlaybackMode.Unavailable && seen.Add(option)));
+        }
+        catch (OperationCanceledException)
+        {
+            failed = !pending.IsCancellationRequested;
+            transientFailure = failed && providerTimeout.IsCancellationRequested;
+            status = "Se agotó el tiempo de búsqueda.";
+        }
+        catch (CuevanaRequestException ex)
+        {
+            failed = true;
+            status = ex.Message;
+            Logger.LogWarning("No se pudo preparar {Provider}: {Failure}", provider.Id, ex.Message);
+        }
+        catch (HDFullException ex)
+        {
+            failed = true;
+            status = ex.Message;
+            Logger.LogWarning("No se pudo preparar {Provider}: {Failure}", provider.Id, ex.Failure);
+        }
+        catch (HttpRequestException ex)
+        {
+            failed = true;
+            transientFailure = IsTransientTransport(ex);
+            status = ex.StatusCode is { } code ? $"HTTP {(int)code} de la fuente." :
+                "No se pudo conectar con el sitio.";
+            Logger.LogWarning("No se pudo consultar {Provider}: {Failure}", provider.Id, ex.StatusCode?.ToString() ?? ex.HttpRequestError.ToString());
+        }
+        catch (Exception ex)
+        {
+            failed = true;
+            status = "No se pudo consultar.";
+            Logger.LogWarning("No se pudo preparar {Provider}: {Failure}", provider.Id, ex.GetType().Name);
+        }
+
+        finally { if (acquired) ProviderStats.SearchSlots.Release(); }
+
+        if (!pending.IsCancellationRequested) ProviderStats.Observe(provider.Id, success, failed, elapsed.Elapsed, transientFailure);
+        if (request == pending)
+        {
+            Logger.LogInformation("Búsqueda de reproducción. Proveedor={Provider}; idioma={Language}; temporada={Season}; episodio={Episode}; resultado={Result}",
+                provider.Id, query.Language, episode?.Season, episode?.Number, status);
+        }
+    }
+
+    private static async Task<IReadOnlyList<SourceMatch>> SearchWithRetryAsync(IMediaSourceProvider provider,
+        SourceQuery query, CancellationToken ct)
+    {
+        try { return await provider.SearchAsync(query, ct); }
+        catch (HttpRequestException ex) when (!ct.IsCancellationRequested && IsTransientTransport(ex))
+        {
+            await Task.Delay(250, ct);
+            return await provider.SearchAsync(query, ct);
+        }
+    }
+
+    private static bool IsTransientTransport(HttpRequestException ex) =>
+        ex.StatusCode is System.Net.HttpStatusCode.BadGateway or System.Net.HttpStatusCode.ServiceUnavailable or
+            System.Net.HttpStatusCode.GatewayTimeout || ex.HttpRequestError == HttpRequestError.ConnectionError &&
+            ex.InnerException is not CuevanaHttpTransport.PublicOriginException;
+
+    private Uri FrameUrl(PlaybackSource source, Uri embed) =>
+        source.SourceId == VidRiftSource.ProviderId && playbackLanguage == "en-US" &&
+        !PlaybackLanguage.IsSpanish(Query.OriginalLanguage)
+            ? new Uri(Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(embed.AbsoluteUri, "sub", "es"))
+            : embed;
+
+    private string? SandboxAttribute(PlaybackSource source)
+    {
+        if (desktopHost && (source.HasDocumentedEmbed || IsPowvideoEmbed(source)))
+            return null;
+        return NeedsBrowserPopupProtection(source) || source.Sandbox
+            ? "allow-scripts allow-same-origin" : null;
+    }
+
+    private bool NeedsBrowserPopupProtection(PlaybackSource source) =>
+        !desktopHost && source.SourceId != VidRiftSource.ProviderId;
+
+    private static bool IsPowvideoEmbed(PlaybackSource source) =>
+        source.Mode == PlaybackMode.Embed && source.Url is { } url && EmbedDiagnostics.IsPowvideoEmbed(url);
+
+    private Task OnPlaybackErrorAsync(Uri url)
+    {
+        if (current?.Url != url)
+            return Task.CompletedTask;
+
+        Logger.LogWarning("El reproductor informó de un error. Servidor={Host}", url.IdnHost);
+        current = null;
+        return TryNextAsync();
+    }
+
+    private Task TryNextAsync()
+    {
+        SelectNext(allowStreamplay: !loading);
+        return Task.CompletedTask;
+    }
+
+    private void SelectNext(bool allowStreamplay)
+    {
+        var remaining = Order(options, playbackLanguage).Where(option => !attempted.Contains(option.Url!))
+            .OrderBy(option => StartupPriority(option.SourceId))
+            .ThenBy(option => option.HasDocumentedEmbed)
+            .ThenByDescending(option => option.SourceId == DoramasflixSource.ProviderId)
+            .ThenByDescending(option => HDFullPlaybackSelection.Resolution(option.Quality)).ToArray();
+        var next = remaining.FirstOrDefault(option =>
+            HDFullPlaybackSelection.Resolution(option.Quality) > 0 || !IsStreamplay(option.Url!));
+        if (next is null && allowStreamplay)
+            next = remaining.FirstOrDefault();
+
+        if (next is not null)
+            SelectSource(next);
+    }
+
+    private void SelectSource(PlaybackSource next)
+    {
+        if (next.Url is { } url)
+        {
+            attempted.Add(url);
+            current = next;
+            Logger.LogInformation("Reproductor integrado. Servidor={Host}; modo={Mode}", url.IdnHost, next.Mode);
+        }
+    }
+
+    private async Task SelectSourceFromMenu(ChangeEventArgs args)
+    {
+        var parts = args.Value?.ToString()?.Split(':', 2);
+        if (parts is not { Length: 2 } ||
+            !int.TryParse(parts[1], out var index) || index < 0 || index >= options.Count)
+            return;
+        var choice = options[index];
+        if (parts[0] == "unknown" && HasUnknownEmbedAudio(choice))
+        {
+            SelectSource(choice);
+            return;
+        }
+        if (!menuLanguages.Contains(parts[0])) return;
+        if (!Order(options, parts[0]).Contains(choice))
+            return;
+        var changedLanguage = playbackLanguage != parts[0];
+        playbackLanguage = parts[0];
+        if (changedLanguage)
+            attempted.Clear();
+        SelectSource(choice);
+        if (preferencesKey is not null)
+        {
+            seriesPreferences = new(choice.SourceId, playbackLanguage,
+                changedLanguage ? seriesPreferences?.SubtitleLanguage : subtitleLanguage, subtitleOffset);
+            await WritePreferencesAsync();
+        }
+        if (!changedLanguage || previousQuery is not { } query)
+            return;
+        ResetSubtitlePreference();
+        ApplySubtitlePreference();
+        if (subtitleLanguage == "off" || !(UseOpenSubtitles || UseSubDl))
+            return;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await LoadSubtitlesAsync(query, previousEpisode, subtitleVersion, timeout.Token);
+    }
+
+    private void ResetSubtitlePreference()
+    {
+        subtitleVersion++;
+        externalSubtitles = [];
+        localSubtitles = [];
+        subtitleMatches = [];
+        selectedSubtitle = "";
+        subtitleLanguage = playbackLanguage == "en-US" && !PlaybackLanguage.IsSpanish(Query.OriginalLanguage) ? "es" : "off";
+        automaticSubtitleStatus = subtitleLanguage == "off" ? null :
+            UseOpenSubtitles || UseSubDl ? "Buscando subtítulos en español…" :
+            "Configura una clave de OpenSubtitles o SubDL para buscar subtítulos.";
+    }
+
+    private string LanguageLabel(string language) => language switch
+    {
+        "es-ES" => "Castellano",
+        "es-MX" => "Latino",
+        _ => $"VOSE · original: {PlaybackLanguage.OriginalLabel(Query.OriginalLanguage)}"
+    };
+
+    private string SourceLabel(PlaybackSource option)
+    {
+        var provider = option.SourceId is { } id ? Sources.Get(id).Name : "Fuente";
+        var server = option.Provider == provider ? option.Url?.IdnHost : option.Provider ?? option.Url?.IdnHost;
+        return string.Join(" · ", new[] { provider, server, option.Quality, option.HasDocumentedEmbed ? "Sin verificar" : null }
+            .Where(value => !string.IsNullOrWhiteSpace(value)));
+    }
+
+    private static bool HasUnknownEmbedAudio(PlaybackSource source) =>
+        source.LanguageCode is null && DirectoryEmbedSource.HasUnknownAudio(source.SourceId);
+
+    private static bool IsStreamplay(Uri url) => url.IdnHost is "streamplay.to" or "www.streamplay.to";
+
+    internal static IReadOnlyList<PlaybackSource> Order(IEnumerable<PlaybackSource> sources, string language)
+    {
+        var playable = sources.Where(source => source.Url is not null && source.Mode != PlaybackMode.Unavailable)
+            .Where(source => source.LanguageCode is null || source.LanguageCode == language).ToArray();
+        var tagged = playable.Where(source => source.LanguageCode is not null || source.SourceId is VidRiftSource.ProviderId or KoddoSource.ProviderId ||
+                source.HasDocumentedEmbed)
+            .OrderByDescending(source => source.FromCuevana && source.Url!.IdnHost == CuevanaLinkResolver.HyperHost)
+            .ThenByDescending(source => source.FromCuevana &&
+                CuevanaLinkResolver.SupportsVerifiedUnsandboxedEmbed(source.Url!));
+        var untagged = playable.Where(source => source.LanguageCode is null && source.SourceId is not (VidRiftSource.ProviderId or KoddoSource.ProviderId) &&
+            !source.HasDocumentedEmbed).ToArray();
+        var ordered = HDFullPlaybackSelection.Alternatives(untagged.Select(source => new HDFullVersion(
+            source.Mode == PlaybackMode.Direct ? HDFullVersionKind.Direct : HDFullVersionKind.Embed,
+            source.Url, source.Provider, source.Audio, source.Subtitles, source.Quality)), language);
+        return tagged.Concat(ordered.Select(version => untagged.First(source => source.Url == version.Url)))
+            .OrderBy(source => ProviderPriority(source.SourceId))
+            .DistinctBy(source => source.Url).ToArray();
+    }
+
+    private int StartupPriority(string? sourceId)
+    {
+        if (sourceId is not null && sourceId == seriesPreferences?.ProviderId) return 0;
+        if (sourceId is not null && configuredProviderOrder.TryGetValue(sourceId, out var index)) return index + 1;
+        return configuredProviderOrder.Count + ProviderPriority(sourceId) + 1;
+    }
+
+    private async Task LoadPlaybackPreferencesAsync(SourceQuery query, SourceEpisode? episode, CancellationTokenSource pending)
+    {
+        var profile = ProfileId;
+        var key = profile > 0 && query is { MediaType: "tv", TmdbId: > 0 } ?
+            $"streamhub.playback.{profile}.tv.{query.TmdbId}" : null;
+        SeriesPlaybackPreferences? saved = null;
+        PlaybackPosition? position = null;
+        var experience = await Experience.GetAsync(profile);
+        var profileLanguage = ProfilePlaybackLanguage;
+        if (profile > 0)
+        {
+            try
+            {
+                if (await Profiles.GetAsync(profile, pending.Token) is { } storedProfile)
+                    profileLanguage = storedProfile.PreferredPlaybackLanguage;
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException ex)
+            {
+                Logger.LogDebug(ex, "No se pudo leer el idioma de reproducci?n del perfil.");
+            }
+        }
+        if (key is not null)
+        {
+            try { saved = (await PreferencesStorage.GetAsync<SeriesPlaybackPreferences>(key)).Value; }
+            catch (Exception ex) when (ex is JSException or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException)
+            { Logger.LogDebug("No se pudieron leer las preferencias de esta serie."); }
+        }
+        if (profile > 0 && query.TmdbId is > 0)
+        {
+            try { position = await Progress.GetPlaybackPositionAsync(profile, query.TmdbId.Value, query.MediaType,
+                episode?.Season ?? 0, episode?.Number ?? 0); }
+            catch (Exception ex) { Logger.LogWarning(ex, "No se pudo leer el progreso de reproducción."); }
+        }
+        if (request != pending || pending.IsCancellationRequested) return;
+        autoNextDelay = experience.AutoNextSeconds ?? 5;
+        enableSegments = experience.SkipSegments;
+        preferencesKey = key;
+        seriesPreferences = saved;
+        profileSubtitlePreference = experience.Subtitles;
+        if ((saved?.Language ?? profileLanguage ?? experience.Audio) is { } language && menuLanguages.Contains(language))
+            playbackLanguage = language;
+        ResetSubtitlePreference();
+        ApplySubtitlePreference();
+        subtitleOffset = saved is { Offset: var offset } && double.IsFinite(offset) ? Math.Clamp(offset, -30, 30) : 0;
+        if (position is { Percent: > 0 and < 95 })
+        {
+            resumePercent = position.Percent;
+            resumeSeconds = position.Seconds;
+        }
+    }
+
+    private void ApplySubtitlePreference()
+    {
+        var preference = seriesPreferences?.SubtitleLanguage ?? profileSubtitlePreference;
+        if (preference is not ("off" or "es" or "en" or "fr" or "pt")) return;
+        subtitleLanguage = preference;
+        automaticSubtitleStatus = subtitleLanguage == "off" ? null :
+            UseOpenSubtitles || UseSubDl ? "Buscando subtítulos…" :
+            "Configura una clave de OpenSubtitles o SubDL para buscar subtítulos.";
+    }
+
+    private Task SavePreferencesAsync()
+    {
+        if (preferencesKey is null) return Task.CompletedTask;
+        var offset = double.IsFinite(subtitleOffset) ? Math.Clamp(subtitleOffset, -30, 30) : 0;
+        seriesPreferences = new(seriesPreferences?.ProviderId, playbackLanguage, subtitleLanguage, offset);
+        return WritePreferencesAsync();
+    }
+
+    private async Task WritePreferencesAsync()
+    {
+        try { await PreferencesStorage.SetAsync(preferencesKey!, seriesPreferences!); }
+        catch (JSException) { Logger.LogDebug("No se pudieron guardar las preferencias de esta serie."); }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        progressCallback = DotNetObjectReference.Create(this);
+        try
+        {
+            desktopHost = await JS.InvokeAsync<bool>("streamhub.isDesktopHost");
+        }
+        catch (JSDisconnectedException) { return; }
+        catch (JSException) { Logger.LogDebug("No se pudo detectar el host de escritorio."); }
+
+        desktopHostChecked = true;
+        StateHasChanged();
+        try
+        {
+            await JS.InvokeVoidAsync("streamHubPlaybackProgress.register", playerSection, progressCallback);
+        }
+        catch (JSDisconnectedException) { }
+    }
+
+    [JSInvokable]
+    public async Task<bool> SavePlaybackProgressAsync(string session, double percent, bool completed, double? seconds, double? duration, double effectiveSeconds)
+    {
+        if (session != playbackSession || ended || ProfileId <= 0 || Query.TmdbId is not > 0 ||
+            !double.IsFinite(percent) || (!completed && percent <= 0)) return true;
+        if (completed) ended = true;
+        var query = Query;
+        var episode = Episode;
+        var profile = ProfileId;
+        try
+        {
+            await Progress.SavePlaybackAsync(profile, query.TmdbId!.Value, query.MediaType,
+                episode?.Season ?? 0, episode?.Number ?? 0, completed ? 100 : Math.Min(percent, 94.9), seconds, duration, session, effectiveSeconds, playbackStartedAt);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "No se pudo guardar el progreso de reproducción.");
+            if (completed && session == playbackSession) ended = false;
+            return false;
+        }
+        if (completed) WatchlistCards.NotifyViewed(profile, query.MediaType, query.TmdbId!.Value);
+        if (completed && session == playbackSession && OnNextEpisode.HasDelegate && autoNextDelay > 0)
+            await WaitForNextEpisodeAsync(session);
+        else if (completed && session == playbackSession && OnEpisodeCompleted.HasDelegate)
+            await OnEpisodeCompleted.InvokeAsync();
+        return true;
+    }
+
+
+
+    private void CancelCountdown()
+    {
+        countdown?.Cancel();
+        nextCountdown = 0;
+    }
+
+    private async Task WaitForNextEpisodeAsync(string session)
+    {
+        using var timer = new CancellationTokenSource();
+        countdown = timer;
+        try
+        {
+            await OnEpisodeCompleted.InvokeAsync();
+            for (var left = autoNextDelay; left > 0; left--)
+            {
+                nextCountdown = left;
+                await InvokeAsync(StateHasChanged);
+                await Task.Delay(TimeSpan.FromSeconds(1), timer.Token);
+            }
+            if (session == playbackSession && !timer.IsCancellationRequested)
+                await OnNextEpisode.InvokeAsync();
+        }
+        catch (OperationCanceledException) when (timer.IsCancellationRequested) { }
+        finally
+        {
+            if (countdown == timer)
+            {
+                countdown = null;
+                nextCountdown = 0;
+                if (progressCallback is not null) await InvokeAsync(StateHasChanged);
+            }
+        }
+    }
+
+    private static int ProviderPriority(string? sourceId) => sourceId switch
+    {
+        KoddoSource.ProviderId => 0,
+        VidRiftSource.ProviderId => 1,
+        _ => 2
+    };
+
+    public void Dispose()
+    {
+        progressCallback?.Dispose();
+        progressCallback = null;
+        CancelCountdown();
+        subtitleVersion++;
+        var pending = request;
+        request = null;
+        pending?.Cancel();
+    }
+}

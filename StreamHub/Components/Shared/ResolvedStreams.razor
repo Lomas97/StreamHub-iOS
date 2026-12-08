@@ -1,0 +1,44 @@
+@inject StreamResolver Resolver
+
+@if (sources.Count > 0)
+{
+    <section class="inline-playback" data-resolved-streams
+             data-stream-sources="@System.Text.Json.JsonSerializer.Serialize(sources, System.Text.Json.JsonSerializerOptions.Web)">
+        <div class="inline-playback-screen">
+            <video data-resolved-video controls playsinline preload="metadata" crossorigin="anonymous"></video>
+        </div>
+        <div class="player-toolbar">
+            <label>Proveedor, idioma y calidad
+                <select class="campo" data-stream-source>
+                    <option value="">Elige una fuente</option>
+                    @foreach (var group in sources.GroupBy(source => source.ProviderId))
+                    {
+                        <optgroup label="@group.Key">
+                            @foreach (var source in group)
+                            {
+                                <option value="@sources.IndexOf(source)">@(source.Server is null ? "" : source.Server + " / ")@(source.Language ?? "Idioma sin indicar") · @(source.Quality ?? "Calidad sin indicar")</option>
+                            }
+                        </optgroup>
+                    }
+                </select>
+            </label>
+            <label hidden data-stream-audio-label>Audio <select class="campo" data-stream-audio></select></label>
+            <label hidden data-stream-quality-label>Calidad <select class="campo" data-stream-quality></select></label>
+            <label hidden data-stream-subtitle-label>Subtítulos <select class="campo" data-stream-subtitle></select></label>
+            <button type="button" class="btn-tv sutil" data-player-fullscreen>Pantalla completa</button>
+        </div>
+        <p role="status" data-stream-status></p>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public StreamRequest Request { get; set; } = default!;
+    private List<StreamSource> sources = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        try { sources = (await Resolver.ResolveAsync(Request, timeout.Token)).ToList(); }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
+    }
+}

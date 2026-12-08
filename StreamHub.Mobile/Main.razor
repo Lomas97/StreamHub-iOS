@@ -7,6 +7,8 @@
 @inject IProviderPlayer ProviderPlayer
 @inject MobileLibrarySync LibrarySync
 @inject MobileSources Sources
+@inject RemoteConfiguration Remote
+@inject Func<Uri, Task<bool>> OpenUpdateDownload
 @inject SubDlClient SubDl
 @inject OpenSubtitlesClient OpenSubs
 @inject IJSRuntime JS
@@ -40,6 +42,10 @@ else
                 @BrandIcon()<MonthlyBrand />
             </button>
         }
+        @if (source is null && pendingSyncProfile == State.Profile.Id)
+        {
+            <small role="status">Sincronización pendiente</small>
+        }
         <button class="m-avatar" aria-label="Ajustes de @State.Profile.Name" @onclick="ShowSettings">
             @if (State.Profile.Avatar is { Length: > 0 } avatar) { <img src="@avatar" alt="" /> }
             else { @ProfileInitial }
@@ -52,66 +58,90 @@ else
         @switch (view)
         {
             case "home":
-                @if (Featured is { } featured && ShowSection("week"))
+                <StreamHub.Components.Shared.UpdateNotice PanelClass="m-notice" ButtonClass="m-outline"
+                                                         ActionsClass="m-actions" OpenDownload="OpenUpdateDownload" />
+                @foreach (var section in HomeSectionOrder.Visible(State.Data.Experience.GetValueOrDefault(State.Profile.Id)?.Sections))
                 {
-                    <section class="m-hero m-feature" aria-label="Contenido destacado">
-                        <div class="m-hero-art" @key="featured.Id">
-                            @if (Art(featured.Backdrop ?? featured.Poster, "w780") is { } heroArt)
-                            { <img src="@heroArt" alt="" fetchpriority="high" /> }
-                        </div>
-                        <div class="m-hero-copy">
-                            <div class="m-eyebrow">Destacado de la semana</div>
-                            @if (heroLogo is not null) { <h1 class="m-logo-title"><img src="@heroLogo" alt="@featured.Name" /></h1> }
-                            else { <h1>@featured.Name</h1> }
-                            <p class="m-meta">@(featured.Type == "tv" ? "Serie" : "Película") @if (featured.Year is not null) { <text> · @featured.Year</text> }</p>
-                            <div class="m-actions">
-                                <button class="m-primary" @onclick="() => OpenFeaturedAsync(featured)"><MobileIcon Name="play" /> @(featured.Type == "tv" ? "Ver episodios" : "Reproducir")</button>
-                                <button class="m-circle" aria-label="@(OnList(featured) ? "Quitar de Mi lista" : "Añadir a Mi lista")"
-                                        aria-pressed="@(OnList(featured) ? "true" : "false")" @onclick="() => State.ToggleAsync(featured)"><MobileIcon Name="@(OnList(featured) ? "check" : "plus")" /></button>
-                            </div>
-                            <div class="m-dots" aria-label="Elegir destacado">
-                                @for (var i = 0; i < Math.Min(trending.Length, 5); i++)
-                                {
-                                    var index = i;
-                                    <button type="button" aria-label="Destacado @(index + 1)" aria-current="@(index == heroIndex ? "true" : null)" @onclick="() => MoveHeroAsync(index)"></button>
-                                }
-                            </div>
-                        </div>
-                    </section>
-                }
-                else if (homeLoading) { <div class="m-hero m-skeleton" aria-label="Cargando inicio"></div> }
-                @if (ShowSection("continue") && Continuing.Any())
-                {
-                    <section class="m-shelf">
-                        <header class="m-section-title"><h2>Continuar viendo</h2></header>
-                        <div class="m-rail m-wide-rail">
-                            @foreach (var entry in Continuing)
+                    switch (section)
+                    {
+                        case "week":
+                            @if (Featured is { } featured)
                             {
-                                <div class="m-continue-card" @key="(entry.Title.Type, entry.Title.Id)">
-                                <button class="m-continue" @onclick="() => ResumeAsync(entry)">
-                                    <span class="m-continue-art">
-                                        @if (Art(entry.Title.Backdrop ?? entry.Title.Poster, "w500") is { } art) { <img src="@art" alt="" loading="lazy" /> }
-                                        <span class="m-round-play"><MobileIcon Name="play" /></span>
-                                        <progress max="100" value="@entry.Percent" aria-label="Progreso"></progress>
-                                    </span>
-                                    <strong>@entry.Title.Name</strong>
-                                    <small>@PlaybackLabel(entry)</small>
-                                </button>
-                                <button class="m-circle m-continue-hide" title="Ocultar de Continuar viendo"
-                                        aria-label="Quitar @entry.Title.Name de Continuar viendo" @onclick="() => State.HideFromContinueAsync(entry.Title)">
-                                    <MobileIcon Name="close" />
-                                </button>
-                                </div>
+                                <section @key="section" class="m-hero m-feature" aria-label="Contenido destacado">
+                                    <div class="m-hero-art" @key="featured.Id">
+                                        @if (Art(featured.Backdrop ?? featured.Poster, "w780") is { } heroArt)
+                                        { <img src="@heroArt" alt="" fetchpriority="high" /> }
+                                    </div>
+                                    <div class="m-hero-copy">
+                                        <div class="m-eyebrow">Destacado de la semana</div>
+                                        @if (heroLogo is not null) { <h1 class="m-logo-title"><img src="@heroLogo" alt="@featured.Name" /></h1> }
+                                        else { <h1>@featured.Name</h1> }
+                                        <p class="m-meta">@(featured.Type == "tv" ? "Serie" : "Película") @if (featured.Year is not null) { <text> · @featured.Year</text> }</p>
+                                        <div class="m-actions">
+                                            <button class="m-primary" @onclick="() => OpenFeaturedAsync(featured)"><MobileIcon Name="play" /> @(featured.Type == "tv" ? "Ver episodios" : "Reproducir")</button>
+                                            <button class="m-circle" aria-label="@(OnList(featured) ? "Quitar de Mi lista" : "Añadir a Mi lista")"
+                                                    aria-pressed="@(OnList(featured) ? "true" : "false")" @onclick="() => State.ToggleAsync(featured)"><MobileIcon Name="@(OnList(featured) ? "check" : "plus")" /></button>
+                                        </div>
+                                        <div class="m-dots" aria-label="Elegir destacado">
+                                            @for (var i = 0; i < Math.Min(trending.Length, 5); i++)
+                                            {
+                                                var index = i;
+                                                <button type="button" aria-label="Destacado @(index + 1)" aria-current="@(index == heroIndex ? "true" : null)" @onclick="() => MoveHeroAsync(index)"></button>
+                                            }
+                                        </div>
+                                    </div>
+                                </section>
                             }
-                        </div>
-                    </section>
+                            else if (homeLoading) { <div @key="section" class="m-hero m-skeleton" aria-label="Cargando inicio"></div> }
+                            break;
+                        case "continue":
+                            @if (Continuing.Any())
+                            {
+                                <section @key="section" class="m-shelf">
+                                    <header class="m-section-title"><h2>Continuar viendo</h2></header>
+                                    <div class="m-rail m-wide-rail">
+                                        @foreach (var entry in Continuing)
+                                        {
+                                            <div class="m-continue-card" @key="(entry.Title.Type, entry.Title.Id)">
+                                            <button class="m-continue" @onclick="() => ResumeAsync(entry)">
+                                                <span class="m-continue-art">
+                                                    @if (Art(entry.Title.Backdrop ?? entry.Title.Poster, "w500") is { } art) { <img src="@art" alt="" loading="lazy" /> }
+                                                    <span class="m-round-play"><MobileIcon Name="play" /></span>
+                                                    <progress max="100" value="@entry.Percent" aria-label="Progreso"></progress>
+                                                </span>
+                                                <strong>@entry.Title.Name</strong>
+                                                <small>@PlaybackLabel(entry)</small>
+                                            </button>
+                                            <button class="m-circle m-continue-hide" title="Ocultar de Continuar viendo"
+                                                    aria-label="Quitar @entry.Title.Name de Continuar viendo" @onclick="() => State.HideFromContinueAsync(entry.Title)">
+                                                <MobileIcon Name="close" />
+                                            </button>
+                                            </div>
+                                        }
+                                    </div>
+                                </section>
+                            }
+                            break;
+                        case "watchlist":
+                            <MobileShelf @key="section" Title="Mi lista" Items="@PendingLibraryItems.Take(18).ToArray()" Selected="OpenCardAsync" Seen="IsCardSeen" />
+                            break;
+                        case "personal":
+                            <MobileShelf @key="section" Title="Para ti" Items="@recommendations" Selected="OpenCardAsync" Seen="IsCardSeen" />
+                            break;
+                        case "trending":
+                            <MobileShelf @key="section" Title="Tendencias" Items="@trending" Selected="OpenCardAsync" Seen="IsCardSeen" />
+                            break;
+                        case "top":
+                            <MobileShelf @key="section" Title="Top 10 de la semana" Items="@trending.Take(10).ToArray()" Selected="OpenCardAsync" Ranked="true" />
+                            break;
+                        case "newmovies":
+                            <MobileShelf @key="section" Title="Películas populares" Items="@movies" Selected="OpenCardAsync" Seen="IsCardSeen" />
+                            break;
+                        case "newtv":
+                            <MobileShelf @key="section" Title="Series populares" Items="@shows" Selected="OpenCardAsync" />
+                            break;
+                    }
                 }
-                @if (ShowSection("watchlist")) { <MobileShelf Title="Mi lista" Items="@PendingLibraryItems.Take(18).ToArray()" Selected="OpenCardAsync" Seen="IsCardSeen" /> }
-                @if (ShowSection("personal")) { <MobileShelf Title="Para ti" Items="@recommendations" Selected="OpenCardAsync" Seen="IsCardSeen" /> }
-                <MobileShelf Title="Tendencias" Items="@trending" Selected="OpenCardAsync" Seen="IsCardSeen" />
-                @if (ShowSection("top")) { <MobileShelf Title="Top 10 de la semana" Items="@trending.Take(10).ToArray()" Selected="OpenCardAsync" Ranked="true" /> }
-                @if (ShowSection("newmovies")) { <MobileShelf Title="Películas populares" Items="@movies" Selected="OpenCardAsync" Seen="IsCardSeen" /> }
-                @if (ShowSection("newtv")) { <MobileShelf Title="Series populares" Items="@shows" Selected="OpenCardAsync" /> }
                 @if (documentaries.Length > 0)
                 { <MobileShelf Title="Documentales" Items="@documentaries" Selected="OpenCardAsync" ViewAll="OpenDocumentariesAsync" /> }
                 else if (!homeLoading)
@@ -168,7 +198,7 @@ else
                 <header class="m-page-title"><h1>Buscar</h1></header>
                 <form class="m-search" role="search" autocomplete="off" autocorrect="off" spellcheck="false" @onsubmit="RememberSearchAsync" @onsubmit:preventDefault>
                     <MobileIcon Name="search" />
-                    <input type="search" value="@search" @oninput="SearchInputAsync" placeholder="Películas, series y personas"
+                    <input type="search" @bind="search" @bind:event="oninput" @bind:after="SearchAsync" placeholder="Películas, series y personas"
                            aria-label="Buscar películas, series y personas" autocomplete="off" autocorrect="off" spellcheck="false" />
                     @if (search.Length > 0) { <button type="button" class="m-circle" aria-label="Borrar búsqueda" @onclick="ClearSearchAsync"><MobileIcon Name="close" /></button> }
                 </form>
@@ -226,6 +256,13 @@ else
                             <div class="m-action-rail">
                                 <button aria-pressed="@(OnList(item) ? "true" : "false")" @onclick="() => State.ToggleAsync(item)"><MobileIcon Name="@(OnList(item) ? "check" : "plus")" />Mi lista</button>
                                 <button aria-pressed="@(IsFavorite(item) ? "true" : "false")" @onclick="() => ToggleFavoriteAsync(item)"><MobileIcon Name="heart" />Favorito</button>
+                                @if (detailType == "tv")
+                                {
+                                    var following = State.FollowedSeries().Contains(item.Id);
+                                    <button aria-pressed="@following" @onclick="() => State.SetSeriesFollowAsync(item.Id, !following)">
+                                        <MobileIcon Name="calendar" />@(following ? "Dejar de seguir" : "Seguir serie")
+                                    </button>
+                                }
                                 @if (detailType == "movie")
                                 { <button aria-pressed="@(Seen(item) ? "true" : "false")" @onclick="ToggleSeenAsync"><MobileIcon Name="check" />@(Seen(item) ? "Vista" : "Marcar vista")</button> }
                                 <button @onclick="OpenTrailerAsync"><MobileIcon Name="movie" />Tráiler</button>
@@ -235,6 +272,18 @@ else
                         </div>
                     </section>
 
+                    @if (source is null && State.Collections.Count > 0)
+                    {
+                        <section class="m-section">
+                            <label>A?adir a lista personalizada
+                                <select @key="(item.Type, item.Id, collectionPickerVersion)" @onchange="args => AddToCollectionAsync(item, args)">
+                                    <option value="">Elige una lista</option>
+                                    @foreach (var list in State.Collections) { <option value="@list.SyncId">@list.Name</option> }
+                                </select>
+                            </label>
+                            @if (collectionNotice is not null) { <p role="status">@collectionNotice</p> }
+                        </section>
+                    }
                     @if (source is not null) { @PlayerMarkup(item) }
 
                     @if (detailType == "tv")
@@ -339,6 +388,7 @@ else
                 </section>
                 @if (libraryFilter == "collections")
                 {
+                    <MobileCollectionEditor @key="State.Profile.Id" Changed="StateHasChanged" />
                     @foreach (var list in State.Collections) { <MobileShelf Title="@list.Name" Items="@list.Items" Selected="OpenCardAsync" /> }
                     @if (State.Collections.Count == 0) { <p class="m-empty">Todavía no tienes listas personalizadas.</p> }
                 }
@@ -455,7 +505,11 @@ else
                 <video @key="url" controls playsinline autoplay preload="metadata" src="@(hls ? null : url)"
                        data-hls-url="@(hls ? url.AbsoluteUri : null)" @onerror="OnDirectError">
                     @if (subtitles.Count > 0 && preferredSubtitle != "off")
-                    { <track kind="subtitles" label="Subtítulos" srclang="@SubtitleLookupLanguage" default src="@SubDlClient.WebVttUrl(subtitles, subtitleOffset)" /> }
+                    {
+                        var subtitleUrl = SubDlClient.WebVttUrl(subtitles, subtitleOffset);
+                        <track @key="subtitleUrl" data-m-subtitle kind="subtitles" label="Subtítulos"
+                               srclang="@SubtitleLookupLanguage" default src="@subtitleUrl" />
+                    }
                 </video>
                 <div class="m-video-tools" aria-label="Controles de reproducción">
                     <button class="m-circle" aria-label="Retroceder diez segundos" data-m-player="-10">−10</button>
@@ -518,11 +572,18 @@ else
                             <option value="es">Español</option><option value="en">Inglés</option><option value="off">Desactivados</option>
                         </select>
                     </label>
-                    <p class="m-meta">El vídeo usa el audio y las calidades de la fuente seleccionada. AirPlay está disponible desde el reproductor nativo.</p>
-                    <button class="m-outline" @onclick="OpenNativeAsync">AirPlay nativo</button>
+                    <p class="m-meta">El vídeo usa el audio y las calidades de la fuente seleccionada.</p>
+                    @if (ProviderPlayer.CanOpenNative(source))
+                    {
+                        <button class="m-outline" @onclick="OpenNativeAsync">@ProviderPlayer.NativeActionTitle</button>
+                    }
                 }
                 else
-                { <p class="m-meta">El reproductor del proveedor ofrece sus propios controles de audio, subtítulos, calidad y AirPlay cuando están disponibles.</p> }
+                {
+                    <p class="m-meta">El reproductor del proveedor gestiona sus controles de audio, subtítulos y calidad.
+                        @if (ProviderPlayer.AdvertisesEmbeddedCast) { <text>También puede ofrecer @ProviderPlayer.CastPlatform.</text> }
+                    </p>
+                }
             }
         </section>
     </div>;
@@ -557,9 +618,26 @@ else
                 <label class="m-form-field">Región <input class="m-input" maxlength="2" @bind="region" /></label>
             </div>
             <label class="m-form-field">Idioma de reproducción <select class="m-input" @bind="profilePlaybackLanguage">
-                <option value="es-ES">Castellano</option><option value="en-US">VOSE</option><option value="es-MX">Latino</option>
+                <option value="">Automático</option><option value="es-ES">Castellano</option><option value="en-US">VOSE</option><option value="es-MX">Latino</option>
             </select></label>
             <div class="m-actions"><button class="m-primary" @onclick="SaveProfileAsync">Guardar perfil</button><button class="m-outline" @onclick="AddProfileAsync">Crear perfil</button></div>
+        </details>
+        <details class="m-setting">
+            <summary>Actualizaciones y estado <MobileIcon Name="settings" /></summary>
+            <StreamHub.Components.Shared.UpdateStatus ButtonClass="m-outline" ActionsClass="m-actions"
+                                                     OpenDownload="OpenUpdateDownload"
+                                                     InstallPackage="@(Services.GetService(typeof(Func<UpdateRelease, CancellationToken, Task<string?>>)) as Func<UpdateRelease, CancellationToken, Task<string?>>)" />
+            @if (Remote.UsesPrivateGitHub)
+            {
+                <label class="m-form-field">Token de lectura del repositorio Personal
+                    <input class="m-input" type="password" maxlength="256" autocomplete="off" @bind="personalManifestToken" />
+                </label>
+                <div class="m-actions">
+                    <button class="m-outline" @onclick="SavePersonalManifestTokenAsync">Guardar token</button>
+                    <button class="m-text-button" @onclick="RemovePersonalManifestTokenAsync">Quitar token</button>
+                </div>
+                @if (personalManifestStatus is not null) { <p role="status">@personalManifestStatus</p> }
+            }
         </details>
         <details class="m-setting">
             <summary>Apariencia <MobileIcon Name="expand" /></summary>
@@ -567,10 +645,17 @@ else
         </details>
         <details class="m-setting">
             <summary>Reproducción <MobileIcon Name="play" /></summary>
-            <label class="m-switch">Reproducir siguiente episodio <input type="checkbox" checked="@AutoNext" @onchange="ChangeAutoNextAsync" /></label>
+            <label class="m-form-field">Reproducir siguiente episodio
+                <select class="m-input" value="@AutoNext" @onchange="ChangeAutoNextAsync">
+                    <option value="0">Desactivado</option><option value="5">En 5 segundos</option>
+                    <option value="10">En 10 segundos</option><option value="20">En 20 segundos</option>
+                </select>
+            </label>
         </details>
         <details class="m-setting">
             <summary>Audio y subtítulos <MobileIcon Name="settings" /></summary>
+            <label class="m-switch">Usar SubDL <input type="checkbox" checked="@State.IsSubtitleServiceAllowed("subdl")" @onchange='args => State.SetSubtitleServiceAsync("subdl", args.Value is true)' /></label>
+            <label class="m-switch">Usar OpenSubtitles <input type="checkbox" checked="@State.IsSubtitleServiceAllowed("opensubtitles")" @onchange='args => State.SetSubtitleServiceAsync("opensubtitles", args.Value is true)' /></label>
             <label class="m-form-field">Clave de SubDL <input class="m-input" type="password" autocomplete="off" @bind="subdl" /></label>
             <label class="m-form-field">Clave de OpenSubtitles <input class="m-input" type="password" autocomplete="off" @bind="openKey" /></label>
             <label class="m-form-field">Token de OpenSubtitles <input class="m-input" type="password" autocomplete="off" @bind="openToken" /></label>
@@ -599,20 +684,23 @@ else
         </details>
         <details class="m-setting">
             <summary>Datos y sincronización <MobileIcon Name="clock" /></summary>
-            <p class="m-meta">En el PC abre Ajustes → PC principal. Conecta el iPhone a la misma red y apunta al QR de tu perfil.</p>
+            <p class="m-meta">En el PC abre Ajustes → PC principal. Conecta el móvil a la misma red y apunta al QR de tu perfil.</p>
             @if (syncAddress is not null) { <p class="m-meta">PC vinculado · @syncAddress</p> }
             @if (Services.GetService(typeof(IPairingScanner)) is IPairingScanner)
-            { <button class="m-primary" @onclick="ScanSyncAsync" disabled="@scanningQr">Escanear QR</button> }
+            { <button class="m-primary" @onclick="ScanSyncAsync" disabled="@(scanningQr || changingSyncLink)">Escanear QR</button> }
             <label class="m-form-field">O pega el código <input class="m-input" type="password" autocomplete="off" autocorrect="off" spellcheck="false" @bind="syncPairing" /></label>
-            <div class="m-actions"><button class="m-primary" @onclick="ConnectSyncAsync">Vincular</button>
-                <button class="m-outline" @onclick="() => SyncNowAsync()">Sincronizar ahora</button><button class="m-text-button" @onclick="DisconnectSyncAsync">Desvincular</button></div>
+            <div class="m-actions"><button class="m-primary" @onclick="ConnectSyncAsync" disabled="@changingSyncLink">Vincular</button>
+                <button class="m-outline" @onclick="() => SyncNowAsync()" disabled="@changingSyncLink">Sincronizar ahora</button><button class="m-text-button" @onclick="DisconnectSyncAsync" disabled="@changingSyncLink">Desvincular</button></div>
             @if (syncStatus is not null) { <p role="status">@syncStatus</p> }
+            @if (State.Data.SyncNames.GetValueOrDefault(State.Profile.Id)?.LocalName == State.Profile.Name &&
+                 State.Data.SyncBaseline.GetValueOrDefault(State.Profile.Id)?.ProfileDetails is { } remoteProfile)
+            {
+                <p role="status">Este dispositivo conserva su nombre de perfil. En el PC principal figura como «@remoteProfile.Name».</p>
+            }
         </details>
         <details class="m-setting">
             <summary>Información de la aplicación <MobileIcon Name="right" /></summary>
-            <p>StreamHub 2.8.2 para iPhone. La biblioteca vive en este dispositivo y puede sincronizarse por Wi-Fi con tu PC.</p>
+            <p>@ProviderPlayer.AppDescription. La biblioteca vive en este dispositivo y puede sincronizarse por Wi-Fi con tu PC.</p>
         </details>
     </section>;
 }
-
-

@@ -1,0 +1,1400 @@
+{
+    "providers":  [
+                      {
+                          "id":  "allcalidad",
+                          "name":  "Allcalidad",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "direct"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "allpeliculas",
+                          "name":  "Allpeliculas",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "animefenix",
+                          "name":  "AnimeFenix",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "anime",
+                                             "vos"
+                                         ],
+                          "languages":  [
+
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "animespace",
+                          "name":  "AnimeSpace",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "anime",
+                                             "vos"
+                                         ],
+                          "languages":  [
+
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "animetiodonghua",
+                          "name":  "Anime TioDonghua",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "anime",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "asialiveaction",
+                          "name":  "Asialiveaction",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "bloghorror",
+                          "name":  "BlogHorror",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "vos",
+                                             "torrent"
+                                         ],
+                          "languages":  [
+
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "cine24h",
+                          "name":  "Cine24H",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "cineasiaenlinea",
+                          "name":  "CineAsiaEnLinea",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "cinecalidad",
+                          "name":  "CineCalidad",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "direct",
+                                             "torrent"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "cinehindi",
+                          "name":  "CineHindi",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "vos"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "cinelibreonline",
+                          "name":  "Cine libre Online",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "direct"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "cinemundo",
+                          "name":  "Cine Mundo",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "cuevana2",
+                          "name":  "Cuevana2",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "cuevana2espanol",
+                          "name":  "Cuevana2español",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "cuevana3video",
+                          "name":  "Cuevana 3.video",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "direct"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "detodopeliculas",
+                          "name":  "DeTodoPeliculas",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "divxtotal",
+                          "name":  "Divxtotal",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "torrent",
+                                             "movie",
+                                             "tvshow"
+                                         ],
+                          "languages":  [
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "dontorrent",
+                          "name":  "Dontorrent",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "torrent",
+                                             "movie",
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "doramasflix",
+                          "name":  "Doramasflix",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow",
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat",
+                                            "vose",
+                                            "Coreano",
+                                            "Japonés",
+                                            "Mandarín",
+                                            "Tailandés",
+                                            "Filipino",
+                                            "Indonesio",
+                                            "Vietnamita",
+                                            "Portugués"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "doramasyt",
+                          "name":  "DoramasYT",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "doramedplay",
+                          "name":  "DoramedPlay",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow",
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "ecarteleratrailers",
+                          "name":  "Trailers ecartelera",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "elitetorrent",
+                          "name":  "Elite Torrent",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "torrent",
+                                             "movie",
+                                             "tvshow",
+                                             "documentary",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "ennovelas",
+                          "name":  "Ennovelas",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow",
+                                             "anime",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "entrepeliculasyseries",
+                          "name":  "EntrePeliculasySeries",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "integrado"
+                      },
+                      {
+                          "id":  "estrenoscinesaa",
+                          "name":  "EstrenosCinesaa",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow"
+                                         ],
+                          "languages":  [
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "estrenosdoramas",
+                          "name":  "Estrenos Doramas",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "eztv",
+                          "name":  "Eztv",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "torrent",
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "filmoves",
+                          "name":  "Filmoves",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "flizzmovies",
+                          "name":  "Flizz Movies",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "fullseriehd",
+                          "name":  "FullSerieHD",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "genteclic",
+                          "name":  "Genteclic",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "direct"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "gnula",
+                          "name":  "Gnula",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "grantorrent",
+                          "name":  "GranTorrent",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "torrent",
+                                             "movie",
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "hacktorrent",
+                          "name":  "Hacktorrent",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "torrent",
+                                             "movie",
+                                             "tvshow",
+                                             "anime",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "hdfull",
+                          "name":  "HDFull",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "integrado"
+                      },
+                      {
+                          "id":  "hdfulls",
+                          "name":  "HDFullS",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "homecine",
+                          "name":  "HomeCine",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "direct"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "lacartoons",
+                          "name":  "Lacartoons",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "lamovie",
+                          "name":  "LaMovie",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "anime"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "legalmentegratis",
+                          "name":  "Legalmente Gratis (clasicos)",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "integrado"
+                      },
+                      {
+                          "id":  "mejortorrent",
+                          "name":  "MejorTorrent",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "torrent",
+                                             "movie",
+                                             "tvshow",
+                                             "documentary"
+                                         ],
+                          "languages":  [
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "mirapeliculas",
+                          "name":  "MiraPeliculas",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "mitorrent",
+                          "name":  "Mitorrent",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "torrent",
+                                             "movie",
+                                             "tvshow"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "moviesdvdr",
+                          "name":  "MoviesDVDR",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "torrent",
+                                             "movie",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "mundodonghua",
+                          "name":  "Mundo Donghua",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "anime",
+                                             "vos"
+                                         ],
+                          "languages":  [
+
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "osjonosu",
+                          "name":  "Osjonosu",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow"
+                                         ],
+                          "languages":  [
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "pelicinehd",
+                          "name":  "Pelicinehd",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "peliculasflix",
+                          "name":  "Peliculasflix",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "peliplayhd",
+                          "name":  "peliplayhd",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "pelis182",
+                          "name":  "Pelis182",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow",
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "pelisflix",
+                          "name":  "Pelisflix",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "pelisforte",
+                          "name":  "PelisForte",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "pelismaraton",
+                          "name":  "PelisMaraton",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "pelispanda",
+                          "name":  "Pelispanda",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "torrent",
+                                             "movie",
+                                             "tvshow",
+                                             "anime",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "pelispedia",
+                          "name":  "Pelispedia",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow",
+                                             "movie",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "pelisplus",
+                          "name":  "PelisPlus",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "documentary",
+                                             "direct",
+                                             "anime"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "pelitorrent",
+                          "name":  "Pelitorrent",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "torrent",
+                                             "movie",
+                                             "tvshow"
+                                         ],
+                          "languages":  [
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "pelkex",
+                          "name":  "Pelkex",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "playhub",
+                          "name":  "Playhub",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "anime",
+                                             "tvshow",
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "playview",
+                          "name":  "Playview",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "anime"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "poseidonhd",
+                          "name":  "PoseidonHD",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "vos",
+                                             "direct"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "repelishd",
+                          "name":  "repelishd",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "anime",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "retrotv",
+                          "name":  "RetroTV",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow",
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "seriesantiguas",
+                          "name":  "SeriesAntiguas",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "seriesflix",
+                          "name":  "SeriesFlix",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "serieskao",
+                          "name":  "SeriesKao",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "serieslan",
+                          "name":  "SeriesLan",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "seriesmetro",
+                          "name":  "SeriesMetro",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "seriesretro",
+                          "name":  "SeriesRetro",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "sinpeli",
+                          "name":  "SinPeli",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "sololatino",
+                          "name":  "SoloLatino",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "vos",
+                                             "anime"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "subtorrents",
+                          "name":  "SubTorrents",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "torrent",
+                                             "movie",
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "tioanime",
+                          "name":  "Tio Anime",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "anime",
+                                             "vos"
+                                         ],
+                          "languages":  [
+
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "tiodonghua",
+                          "name":  "TioDonghua",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "anime",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "tubeonline",
+                          "name":  "TubeOnLine",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow",
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "tubepelis",
+                          "name":  "Tubepelis",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "tvanime",
+                          "name":  "TVAnime",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "anime",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "tvmoviedb",
+                          "name":  "TvMovieDB",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "anime"
+                                         ],
+                          "languages":  [
+                                            "*"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "ultrapelishd",
+                          "name":  "UltraPelisHD",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "veronline",
+                          "name":  "Veronline",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow",
+                                             "anime"
+                                         ],
+                          "languages":  [
+                                            "cast",
+                                            "lat",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "watchseries",
+                          "name":  "WatchSeries",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "wolfmax4k",
+                          "name":  "WolfMax4K",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "torrent",
+                                             "movie",
+                                             "tvshow"
+                                         ],
+                          "languages":  [
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "yandispoiler",
+                          "name":  "Yandispoiler",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "tvshow",
+                                             "movie"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "yaske",
+                          "name":  "yaske",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "anime",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast",
+                                            "vose"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "yestorrent",
+                          "name":  "Yestorrent",
+                          "active":  false,
+                          "adult":  false,
+                          "categories":  [
+                                             "torrent",
+                                             "movie",
+                                             "tvshow",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "yts",
+                          "name":  "Yts",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow",
+                                             "torrent",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "VOS",
+                                            "VOSE"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "zonaleros",
+                          "name":  "Zonaleros",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "tvshow"
+                                         ],
+                          "languages":  [
+                                            "lat"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      },
+                      {
+                          "id":  "zoowomaniacos",
+                          "name":  "Zoowomaniacos",
+                          "active":  true,
+                          "adult":  false,
+                          "categories":  [
+                                             "movie",
+                                             "vos"
+                                         ],
+                          "languages":  [
+                                            "lat",
+                                            "cast"
+                                        ],
+                          "integrationStatus":  "pendiente"
+                      }
+                  ],
+  "streamingProviders": [
+    {"id": "flystream", "name": "FlyStream", "alternatives": [], "announcedQuality": "4K", "announcedCapabilities": ["Dual Audio", "External Subs", "Ad-Toggle"], "status": "Unavailable", "availability": "Sin respuesta HTTP (curl 7)", "reason": "La ficha usa un ID TMDB, pero no se pudo abrir desde el entorno ni identificar un reproductor público.", "domain": "flystream.net", "mirrors": [], "relatedDomains": [], "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id":"vivarium","name":"Vivarium","alternatives":[],"announcedQuality":"4K","announcedCapabilities":["Dual Audio","External Subs","Ad-Toggle"],"status":"Partial","availability":"Portada y fichas comprobadas con HTTP 200","reason":"La reproducción integrada se ha pausado. Big Picture abre el sitio en una vista propia desde Más información.","domain":"vivarium.st","mirrors":["vivarium.su"],"relatedDomains":[]},
+    {"id":"arrowtv","name":"ArrowTV","alternatives":["ArrowTV 2","Cinezo","Cinezo 2"],"announcedQuality":"4K","announcedCapabilities":["Dual Audio","External Subs","Ad-Toggle"],"status":"Pending","availability":"Sin respuesta HTTP (curl 7)","reason":"Desactivado a petición del usuario tras comprobar que no reproduce.","domain":"arrowtv.net","mirrors":["arrowtv.st"],"relatedDomains":["www.cinezo.st","www.flikhub.net"],"checkedAt":"2026-11-23T12:55:21.385221+00:00","disabled":true},
+    {"id":"movy","name":"Movy","alternatives":[],"announcedQuality":"4K","announcedCapabilities":["Dual Audio","External Subs","Ad-Toggle"],"status":"Pending","availability":"Sin respuesta HTTP (curl 7)","reason":"Desactivado a petición del usuario. En su prueba no ofreció subtítulos propios.","domain":"www.movy.sx","mirrors":[],"relatedDomains":[],"checkedAt":"2026-11-23T12:55:21.385221+00:00","disabled":true},
+    {"id":"cinejoy","name":"Cinejoy","alternatives":[],"announcedQuality":"4K","announcedCapabilities":["Dual Audio","External Subs","Ad-Toggle"],"status":"Pending","availability":"Sin respuesta HTTP (curl 7)","reason":"Desactivado a petición del usuario. No encontró resultados en su prueba.","domain":"cinejoy.pk","mirrors":[],"relatedDomains":[],"checkedAt":"2026-11-23T12:55:21.385221+00:00","disabled":true},
+    {"id": "7movies", "name": "7Movies", "alternatives": ["7Movies 2", "7Movies 3"], "announcedQuality": "4K", "announcedCapabilities": ["Dual Audio", "External Subs", "Ad-Toggle", "Mirrors"], "status": "Partial", "availability": "Sin respuesta HTTP (curl 7)", "reason": "El usuario confirmó vídeo en VidRift dentro de StreamHub. Pendiente confirmar audio coreano y subtítulos españoles del 3×8.", "domain": "7movies.ws", "mirrors": ["7movies.ac", "7shows.st"], "relatedDomains": [], "embedDomain": "embed.vidrift.net", "documentation": "https://vidrift.net/", "verifiedCapabilities": ["TMDB", "Pel?culas", "Series", "Temporada y episodio", "Audio, subtítulos y servidores mediante API documentada"], "movies": true, "series": true, "multipleAudio": true, "externalSubtitles": true, "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id":"cinecat","name":"Cinecat","alternatives":["Cinecat 2"],"announcedQuality":"4K","announcedCapabilities":["External Subs","Ad-Toggle"],"status":"Pending","availability":"Sin respuesta HTTP (curl 7)","reason":"Desactivado a petición del usuario tras comprobar que no reproduce.","domain":"cinecat.eu","mirrors":["beta.cinecat.eu"],"relatedDomains":[],"checkedAt":"2026-11-23T12:55:21.385221+00:00","disabled":true},
+    {"id": "popcornmovies", "name": "PopcornMovies", "alternatives": ["BingeBox"], "announcedQuality": "4K", "announcedCapabilities": ["External Subs", "Ad-Toggle"], "status": "Pending", "availability": "Sin respuesta HTTP (curl 7)", "reason": "Publica fichas y rutas /watch/movie/. BingeBox está listado como alternativa; no se verificó una API de inserción ni si comparten backend.", "domain": "popcornmovies.ac", "mirrors": ["popcornmovies.st"], "relatedDomains": ["bingebox.ac"], "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id": "atlantic", "name": "Atlantic", "alternatives": ["fprime"], "announcedQuality": "4K", "announcedCapabilities": ["Dual Audio", "External Subs", "Ad-Toggle"], "status": "Pending", "availability": "Sin respuesta HTTP (curl 7)", "reason": "Se identificó el sitio en FMHY, pero no se encontró documentación pública de una API o URL de inserción para StreamHub.", "domain": "atlantic.bz", "mirrors": [], "relatedDomains": ["fprime.at"], "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id": "shuttletv", "name": "ShuttleTV", "alternatives": ["ShuttleTV 2"], "announcedQuality": "4K", "announcedCapabilities": ["Dual Audio", "External Subs", "Ad-Toggle"], "status": "Pending", "availability": "Sin respuesta HTTP (curl 7)", "reason": "Se identificó el sitio en FMHY, pero no se encontró documentación pública de una API o URL de inserción para StreamHub.", "domain": "shuttletv.su", "mirrors": ["shuttletv.pk", "shuttletv.me"], "relatedDomains": [], "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id": "sweetfox", "name": "SweetFox", "alternatives": ["SweetFox 2", "67Movies"], "announcedQuality": "4K", "announcedCapabilities": ["Dual Audio", "External Subs", "Ad-Toggle"], "status": "Pending", "availability": "Sin respuesta HTTP (curl 7)", "reason": "FMHY publica 67movies.st por separado. El grupo se conserva; no verifiqué que ambos compartan backend ni que admitan inserción.", "domain": "sweetfox.st", "mirrors": ["sweetfox.app"], "relatedDomains": ["67movies.st"], "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id": "dulo", "name": "dulo", "alternatives": [], "announcedQuality": "4K", "announcedCapabilities": ["External Subs", "Ad-Toggle"], "status": "Pending", "availability": "Sin respuesta HTTP (curl 7)", "reason": "Las fichas públicas muestran tipo e identificador en la ruta. No se verificó una interfaz autorizada de reproducción embebida.", "domain": "dulo.mov", "mirrors": [], "relatedDomains": [], "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id": "spacedom", "name": "Spacedom", "alternatives": [], "announcedQuality": "4K", "announcedCapabilities": ["Dual Audio", "Popup + Redirect Free"], "status": "Pending", "availability": "Sin respuesta HTTP (curl 7)", "reason": "Se identificó el sitio en FMHY, pero no se encontró documentación pública de una API o URL de inserción para StreamHub.", "domain": "spacedom.live", "mirrors": [], "relatedDomains": [], "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id": "chillflix", "name": "Chillflix", "alternatives": ["Toflix", "Vuflix"], "announcedQuality": "4K", "announcedCapabilities": ["Dual Audio", "External Subs", "Ad-Toggle"], "status": "Partial", "availability": "Sin respuesta HTTP (curl 7)", "reason": "Iframe oficial .pw integrado con sandbox. Toflix y Vuflix están listados como alternativas; falta verificar compatibilidad y reproducción.", "domain": "chillflix.lol", "mirrors": [], "relatedDomains": ["toflix.co", "vuflix.co"], "embedDomain": "www.chillflix.pw", "documentation": "https://www.chillflix.lol/player-api", "verifiedCapabilities": ["TMDB", "Pel?culas", "Series", "Temporada y episodio"], "movies": true, "series": true, "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id": "way2moviesnew", "name": "Way2MoviesNew", "alternatives": ["Way2MoviesNew 2", "Way2MoviesNew 3", "Way2MoviesNew 4"], "announcedQuality": "4K", "announcedCapabilities": ["Dual Audio", "External Subs", "Ad-Toggle"], "status": "Pending", "availability": "Sin respuesta HTTP (curl 7)", "reason": "Se identificó el sitio en FMHY, pero no se encontró documentación pública de una API o URL de inserción para StreamHub.", "domain": "way2movies.vip", "mirrors": ["old.way2movies.vip", "beta.way2movies.live", "way2movies.live"], "relatedDomains": [], "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id": "moanatv", "name": "moanatv", "alternatives": [], "announcedQuality": "4K", "announcedCapabilities": ["Dual Audio", "External Subs", "Ad-Toggle"], "status": "Pending", "availability": "Sin respuesta HTTP (curl 7)", "reason": "Se identificó el sitio en FMHY, pero no se encontró documentación pública de una API o URL de inserción para StreamHub.", "domain": "lfmx.app", "mirrors": [], "relatedDomains": [], "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id": "reelix", "name": "Reelix", "alternatives": ["Coreflix"], "announcedQuality": "4K", "announcedCapabilities": ["External Subs", "Popup + Redirect Free"], "status": "Pending", "availability": "Sin respuesta HTTP (curl 7)", "reason": "Se identificó el sitio en FMHY, pero no se encontró documentación pública de una API o URL de inserción para StreamHub.", "domain": "reelix.ac", "mirrors": [], "relatedDomains": ["coreflix.tv"], "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id": "rive", "name": "Rive", "alternatives": ["Rive 2", "Rive 3", "CorsFlix", "CorsFlix 2"], "announcedQuality": "1080p", "announcedCapabilities": ["External Subs", "Ad-Toggle", "Status"], "status": "Partial", "availability": "Sin respuesta HTTP (curl 7)", "reason": "Iframe oficial implementado por TMDB y episodio con sandbox. CorsFlix está listado como alternativa; falta comprobar si comparte el contrato de inserción.", "domain": "www.rivestream.app", "mirrors": ["rive.app", "rivestream.ru", "rivestream.win"], "relatedDomains": ["watch.corsflix.net", "watch.corsflix.dpdns.org"], "embedDomain": "watch.rivestream.app", "documentation": "https://watch.rivestream.app/embed/docs", "verifiedCapabilities": ["TMDB", "Pel?culas", "Series", "Temporada y episodio"], "movies": true, "series": true, "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id": "p-stream-forks", "name": "P-Stream Forks", "alternatives": [], "announcedQuality": "1080p", "announcedCapabilities": ["Dual Audio", "External Subs"], "status": "Pending", "availability": "Sin dominio único comprobable", "reason": "Grupo de forks, no un servicio único. FMHY identifica instancias como Aether y Basement; no se verificó un contrato de inserción común.", "domain": null, "mirrors": [], "relatedDomains": ["aether.st", "basementx.lol"], "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id": "meowtv", "name": "MeowTV", "alternatives": ["FlickyStream"], "announcedQuality": "1080p", "announcedCapabilities": ["Dual Audio", "External Subs", "Ad-Toggle"], "status": "Pending", "availability": "Sin respuesta HTTP (curl 7)", "reason": "Se identificó el sitio en FMHY, pero no se encontró documentación pública de una API o URL de inserción para StreamHub.", "domain": "meowtv.ru", "mirrors": [], "relatedDomains": ["flickystream.mov"], "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id": "flixer", "name": "Flixer", "alternatives": ["Flixer 2", "Flixer 3", "Hexa"], "announcedQuality": "1080p", "announcedCapabilities": ["Ad-Toggle"], "status": "Pending", "availability": "Sin respuesta HTTP (curl 7)", "reason": "No se verificó una API oficial de inserción ni el vínculo técnico con Hexa.", "domain": "flixer.gd", "mirrors": ["flixer.su", "flixer.cx"], "relatedDomains": ["hexa.su"], "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id": "cinelite", "name": "CineLite", "alternatives": [], "announcedQuality": "4K", "announcedCapabilities": ["Dual Audio", "Ad-Toggle", "Status"], "status": "Pending", "availability": "Sin respuesta HTTP (curl 7)", "reason": "Se identificó el sitio en FMHY, pero no se encontró documentación pública de una API o URL de inserción para StreamHub.", "domain": "cinelite.xyz", "mirrors": [], "relatedDomains": [], "checkedAt": "2026-11-23T12:55:21.385221+00:00"},
+    {"id": "ghostflix", "name": "Ghostflix", "alternatives": ["Ghostflix 2", "Ghostflix 3"], "announcedQuality": "1080p", "announcedCapabilities": ["Dual Audio", "External Subs", "Ad-Toggle", "Status", "Invite"], "status": "Pending", "availability": "Sin respuesta HTTP (curl 7)", "reason": "La portada pública está identificada. La lista anuncia invitación; no se verificó el flujo de acceso ni una API de inserción.", "domain": "ghostflix.st", "mirrors": ["redflix.st", "redflix.ac"], "relatedDomains": [], "checkedAt": "2026-11-23T12:55:21.385221+00:00"}
+  ]
+}

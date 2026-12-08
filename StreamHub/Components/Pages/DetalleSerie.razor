@@ -1,0 +1,181 @@
+@page "/serie/{Id:int}"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject ITmdbClient Tmdb
+@inject ILibraryService Library
+@inject WatchlistCardState WatchlistCards
+@inject CatalogNotifications Notifications
+@inject IMediaLookupService Lookup
+@inject IConfiguration Configuration
+
+<PageTitle>@(detail?.DisplayTitle ?? "Serie") · StreamHub</PageTitle>
+
+@if (!Ready) { <p>Cargando…</p> }
+else if (Error is not null) { <ErrorState Message="@Error" OnRetry="ReloadAsync" /> }
+else if (detail is null) { <p>No se encontró la serie.</p> }
+else
+{
+    @if (Configuration.GetValue("Features:PersonalShortcuts", true) &&
+        (DragulaTelegramLink.IsDragula(detail.OriginalName) || DragulaTelegramLink.IsDragula(detail.DisplayTitle)))
+    {
+        <a class="btn-tv sutil" data-nav data-desktop-telegram href="@DragulaTelegramLink.Web.AbsoluteUri"
+           target="_blank" rel="noopener noreferrer">Abrir en Telegram</a>
+    }
+    @if (detail.Seasons is { Count: > 0 })
+    {
+        <EpisodeList @key="(Id, Profile!.Id)" @ref="episodeList" TvId="Id" ProfileId="Profile!.Id" Language="@catalogLanguage" RequestedSeason="@(RequestedSeason ?? SpanishSeason)"
+                     RequestedEpisode="@(RequestedEpisode ?? SpanishEpisode)"
+                     Seasons="detail.Seasons" Title="@detail.DisplayTitle" PlaybackQuery="@PlayQuery" ProfilePlaybackLanguage="@Profile.PreferredPlaybackLanguage" ShowInformation="showDetails"
+                     OnMoreInformation="ToggleDetailsAsync" />
+    }
+    else
+    {
+        <h1>@detail.DisplayTitle</h1>
+        <p>No hay episodios disponibles.</p>
+    }
+    @if (showDetails)
+    {
+        @if (detailsError is not null)
+        {
+            <p role="status">@detailsError</p>
+        }
+        <section class="detalle" style="--bd:url('@backdrop')">
+            <div class="cabecera-detalle">
+                <p class="meta">
+                    @detail.DisplayDate?.Split('-')[0]
+                    @if (detail.NumberOfSeasons is > 0) { <text> · @detail.NumberOfSeasons temporadas</text> }
+                    · ★ @detail.VoteAverage.ToString("0.0")
+                </p>
+                <p>@string.Join(" · ", detail.Genres.Select(g => g.Name))</p>
+                <p>@detail.Overview</p>
+                <div class="botones">
+                    @if (!string.IsNullOrEmpty(watchUrl))
+                    {
+                        <a class="btn-tv primario" data-nav href="@watchUrl" target="_blank" rel="noopener noreferrer">▶ @watchLabel</a>
+                    }
+                    <button type="button" class="btn-tv" data-nav aria-pressed="@following" disabled="@savingFollow"
+                            @onclick="ToggleFollowAsync">@(following ? "Dejar de seguir" : "Seguir serie")</button>
+                    <button type="button" class="btn-tv" data-nav @onclick="ToggleList">@(inList ? "✓ En mi lista" : "+ Mi lista")</button>
+                    <button type="button" class="btn-tv" data-nav @onclick="ToggleFav">@(isFav ? "♥ Favorito" : "♡ Favorito")</button>
+                </div>
+            </div>
+        </section>
+        <CatalogTrailerPlayer @key="(Id, Active.Language)" Kind="tv" Id="Id" Language="@Active.Language" />
+        <h2>Dónde verla (@Active.Region)</h2>
+        <ProviderList Providers="providers" />
+        <TitleExtras Media="detail" Kind="tv" Language="@Active.Language" />
+    }
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [SupplyParameterFromQuery(Name = "info")] public int? OpenInformation { get; set; }
+
+    private MediaDetail? detail;
+    private int loadedSeriesId;
+    private bool showDetails;
+    private bool following, savingFollow;
+    private string? detailsError;
+    private SourceQuery PlayQuery => new(detail!.DisplayTitle, detail.OriginalTitle ?? detail.OriginalName,
+        detail.DisplayDate?.Split('-')[0], "tv", lang, detail.OriginalLanguage, Id, detail.ExternalIds?.ImdbId);
+    private string backdrop = string.Empty;
+    private string watchLabel = "Dónde ver";
+    private string? watchUrl;
+    private RegionProviders? providers;
+    private bool inList, isFav;
+
+    [SupplyParameterFromQuery(Name = "language")] public string? PlaybackLanguage { get; set; }
+    [SupplyParameterFromQuery(Name = "season")] public int? RequestedSeason { get; set; }
+    [SupplyParameterFromQuery(Name = "episode")] public int? RequestedEpisode { get; set; }
+    [SupplyParameterFromQuery(Name = "temporada")] public int? SpanishSeason { get; set; }
+    [SupplyParameterFromQuery(Name = "episodio")] public int? SpanishEpisode { get; set; }
+
+    private string lang => PlaybackLanguage is "es-ES" or "es-MX" or "en-US" ? PlaybackLanguage :
+        StreamHub.Services.PlaybackLanguage.Default(detail?.OriginalLanguage);
+    private string catalogLanguage => Active.Language == "en-US" ? "es-ES" : Active.Language;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Ready) return;
+        if (loadedSeriesId != Id)
+        {
+            showDetails = false;
+            detail = null;
+            await ReloadAsync();
+        }
+        else if (detail is not null && OpenInformation == 1 && !showDetails)
+            await ToggleDetailsAsync();
+    }
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        var seriesId = Id;
+        loadedSeriesId = seriesId;
+        var result = await Tmdb.GetDetailAsync("tv", seriesId, catalogLanguage, ct);
+        if (seriesId != Id)
+            return;
+        detail = result;
+        if (detail is null) return;
+        if (OpenInformation == 1 && !showDetails) await ToggleDetailsAsync();
+        await LoadLibraryAsync(ct);
+    }
+
+    private EpisodeList? episodeList;
+    protected override bool RefreshOnLibrarySync => true;
+
+    protected override async Task LoadLibraryAsync(CancellationToken ct)
+    {
+        if (detail is null || Profile is not { } profile) return;
+        var seriesId = Id;
+        var listed = await Library.IsInWatchlistAsync(profile.Id, seriesId, "tv", ct);
+        var followed = (await Library.GetFollowedSeriesIdsAsync(profile.Id, ct)).Contains(seriesId);
+        var favorite = await Library.IsFavoriteAsync(profile.Id, seriesId, "tv", ct);
+        if (seriesId != Id || Profile?.Id != profile.Id) return;
+        (inList, following, isFav) = (listed, followed, favorite);
+        if (episodeList is { } episodes && episodes.TvId == seriesId && episodes.ProfileId == profile.Id)
+            await episodes.RefreshWatchedAsync(ct);
+    }
+
+    private async Task ToggleDetailsAsync()
+    {
+        showDetails = !showDetails;
+        if (!showDetails || detail is null)
+            return;
+
+        detailsError = null;
+        try
+        {
+            var ct = Cts.Token;
+            backdrop = await Tmdb.GetImageUrlAsync(detail.BackdropPath, "w1280", ct);
+            providers = await Tmdb.GetWatchProvidersAsync("tv", Id, Active.Region, ct);
+            (watchLabel, watchUrl) = await Lookup.GetWatchLinkAsync("tv", Id, Active.Region, [], ct);
+        }
+        catch (TmdbException)
+        {
+            detailsError = "No pude cargar toda la información de la ficha.";
+        }
+        catch (OperationCanceledException) when (Cts.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task ToggleFollowAsync()
+    {
+        if (savingFollow || Profile is not { } profile) return;
+        savingFollow = true;
+        var requested = Id;
+        var next = !following;
+        try
+        {
+            await Library.SetSeriesFollowAsync(profile.Id, requested, next, Cts.Token);
+            if (requested == Id) following = next;
+            Notifications.Invalidate(profile.Id, Active.Language);
+        }
+        catch (OperationCanceledException) when (Cts.IsCancellationRequested) { }
+        catch (Exception) { if (requested == Id) detailsError = "No se pudo guardar el seguimiento."; }
+        finally { savingFollow = false; }
+    }
+
+    private async Task ToggleList() => inList = await WatchlistCards.ToggleAsync(Profile!.Id, Id, "tv");
+    private async Task ToggleFav() => isFav = await Library.ToggleFavoriteAsync(Profile!.Id, Id, "tv");
+}

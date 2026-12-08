@@ -1,0 +1,42 @@
+.carrusel {
+    margin: 1.5rem 0;
+}
+
+h2 {
+    font-size: clamp(1.25rem, 1.6vw, 1.75rem);
+    margin: 0 0 .75rem;
+}
+
+.pista {
+    display: flex;
+    gap: clamp(.6rem, 1vw, 1.2rem);
+    overflow-x: auto;
+    padding: 1rem .5rem 1.25rem;
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: 1rem;
+    scrollbar-width: none;
+}
+
+.pista::-webkit-scrollbar {
+    display: none;
+}
+
+.carrusel-cabecera {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: .25rem;
+}
+.carrusel-cabecera h2 { min-width: 0; margin: 0; }
+.carrusel-controles { display: flex; flex: 0 0 auto; gap: .4rem; }
+
+.pista { cursor: grab; }
+.pista img { -webkit-user-drag: none; }
+.pista a { cursor: grab; }
+.pista.is-dragging, .pista.is-dragging * { cursor: grabbing !important; user-select: none; }
+.pista.is-dragging, .pista.is-coasting { scroll-snap-type: none; }
+@media (hover: hover) and (pointer: fine) {
+    .carrusel-controles { opacity: 0; transition: opacity .15s ease; }
+    .carrusel:hover .carrusel-controles, .carrusel:focus-within .carrusel-controles { opacity: 1; }
+}

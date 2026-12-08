@@ -1,0 +1,84 @@
+﻿@page "/ajustes/reproduccion"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject MediaSources Sources
+@inject ProviderPreferences Preferences
+@inject ProviderMeasurements Measurements
+
+<PageTitle>Proveedores de reproducción · StreamHub</PageTitle>
+<h1>Proveedores de reproducción</h1>
+@if (!Ready) { <CatalogSkeleton /> }
+else if (Error is not null) { <ErrorState Message="@Error" OnRetry="ReloadAsync" /> }
+else
+{
+    <p>Configura el orden y las fuentes que se consultan en este perfil y navegador.</p>
+    <ol class="history-list">
+        @for (var i = 0; i < rows.Count; i++)
+        {
+            var index = i;
+            var row = rows[i];
+            var provider = Sources.Get(row.Id);
+            var measure = Measurements.Get(row.Id);
+            <li class="history-entry" @key="row.Id">
+                <div>
+                    <label><input type="checkbox" data-nav checked="@row.Enabled" @onchange="e => SetEnabled(index, e.Value is true)" /> @provider.Name</label>
+                    @if (DirectoryEmbedSource.HasUnknownAudio(provider.Id)) { <small> · Reproducción sin verificar</small> }
+                    @if (measure is not null)
+                    {
+                        <small> · @measure.Attempts consultas · @measure.Successes con fuentes · @measure.Failures errores · @($"{measure.AverageMilliseconds:0} ms") de media</small>
+                    }
+                    else { <small> · Sin consultas registradas desde el arranque</small> }
+                </div>
+                <div class="acciones">
+                    <button class="btn-tv sutil" type="button" disabled="@(index == 0)" @onclick="() => Move(index, -1)">Subir</button>
+                    <button class="btn-tv sutil" type="button" disabled="@(index == rows.Count - 1)" @onclick="() => Move(index, 1)">Bajar</button>
+                </div>
+            </li>
+        }
+    </ol>
+    <SubtitleServiceChoices @bind-SubDl="allowSubDl" @bind-SubDl:after="PreferencesChanged"
+                            @bind-OpenSubtitles="allowOpenSubtitles" @bind-OpenSubtitles:after="PreferencesChanged" />
+    <button class="btn-tv primario" type="button" @onclick="SaveAsync">Guardar preferencias</button>
+    @if (saved) { <p role="status">Preferencias guardadas.</p> }
+}
+
+@code {
+    private List<ProviderPreference> rows = [];
+    private bool saved;
+    private bool allowSubDl;
+    private bool allowOpenSubtitles;
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        var current = await Preferences.GetAsync(Profile!.Id);
+        allowSubDl = ProviderPreferences.Allows(current, "subdl");
+        allowOpenSubtitles = ProviderPreferences.Allows(current, "opensubtitles");
+        var available = Sources.For("movie").Concat(Sources.For("tv")).DistinctBy(provider => provider.Id)
+            .OrderBy(provider => provider.Id == KoddoSource.ProviderId ? 0 : provider.Id == VidRiftSource.ProviderId ? 1 : 2)
+            .Select(provider => new ProviderPreference(provider.Id, provider.EnabledByDefault)).ToList();
+        var ids = available.Select(row => row.Id).ToHashSet();
+        rows = current.Where(row => ids.Contains(row.Id)).Concat(available).DistinctBy(row => row.Id).ToList();
+    }
+
+    private void SetEnabled(int index, bool enabled)
+    {
+        rows[index] = rows[index] with { Enabled = enabled };
+        saved = false;
+    }
+
+    private void Move(int index, int direction)
+    {
+        var target = index + direction;
+        if (target < 0 || target >= rows.Count) return;
+        (rows[index], rows[target]) = (rows[target], rows[index]);
+        saved = false;
+    }
+
+    private async Task SaveAsync()
+    {
+        await Preferences.SetAsync(Profile!.Id, [.. rows, new("subdl", allowSubDl), new("opensubtitles", allowOpenSubtitles)]);
+        saved = true;
+    }
+
+    private void PreferencesChanged() => saved = false;
+}

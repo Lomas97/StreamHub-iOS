@@ -1,0 +1,84 @@
+.perfiles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: clamp(1rem, 3vw, 3rem);
+    justify-content: center;
+}
+
+.perfil {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: .75rem;
+}
+
+.tarjeta {
+    background: none;
+    border: 0;
+    color: var(--fg);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: .5rem;
+    padding: .5rem;
+    border-radius: var(--radius);
+}
+
+.tarjeta:focus, .tarjeta:focus-visible {
+    outline: .25rem solid var(--accent);
+    transform: scale(1.08);
+}
+
+.avatar {
+    object-fit: cover;
+    display: grid;
+    place-items: center;
+    width: clamp(7rem, 14vw, 12rem);
+    aspect-ratio: 1;
+    border-radius: var(--radius);
+    font-size: clamp(3rem, 6vw, 5rem);
+    font-weight: 700;
+    background: var(--surface);
+}
+
+.nuevo .avatar {
+    border: .2rem dashed currentColor;
+    background: transparent;
+}
+
+.nombre {
+    font-size: clamp(1.1rem, 1.6vw, 1.8rem);
+}
+
+.formulario {
+    max-width: 36rem;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.campo {
+    display: block;
+    width: 100%;
+    font-size: inherit;
+    padding: .5rem .8rem;
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--fg);
+    border: .15rem solid transparent;
+}
+
+.campo:focus, .campo:focus-visible {
+    outline: .25rem solid var(--accent);
+}
+
+.acciones {
+    display: flex;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.error {
+    color: #ff6b6b;
+}

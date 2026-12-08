@@ -1,0 +1,109 @@
+﻿@inject LocalState State
+
+<section class="m-section">
+    <label>Lista personalizada
+        <select value="@(selected?.SyncId ?? "")" @onchange="Select">
+            <option value="">Nueva lista</option>
+            @foreach (var list in State.Collections)
+            {
+                <option value="@list.SyncId">@list.Name</option>
+            }
+        </select>
+    </label>
+    <label>Nombre <input maxlength="60" @bind="name" /></label>
+    <label>Descripción <textarea maxlength="500" @bind="description"></textarea></label>
+    <button class="m-outline" @onclick="SaveAsync">Guardar lista</button>
+    @if (selected is not null)
+    {
+        @if (confirmDelete)
+        {
+            <button class="m-outline" @onclick="DeleteAsync">Confirmar eliminación</button>
+            <button class="m-text-button" @onclick="() => confirmDelete = false">Cancelar</button>
+        }
+        else
+        {
+            <button class="m-text-button" @onclick="() => confirmDelete = true">Eliminar lista</button>
+        }
+
+        @foreach (var title in items)
+        {
+            <div class="m-row" @key="(title.Type, title.Id)">
+                <span>@title.Name</span>
+                <button class="m-text-button" aria-label="@($"Quitar {title.Name}")" @onclick="() => items.Remove(title)">Quitar</button>
+            </div>
+        }
+    }
+    @if (status is not null) { <p role="status">@status</p> }
+</section>
+
+@code {
+    [Parameter] public EventCallback Changed { get; set; }
+    private LocalCollection? selected;
+    private List<LocalTitle> items = [];
+    private string name = "", description = "";
+    private string? status;
+    private bool confirmDelete;
+
+    private void Select(ChangeEventArgs args)
+    {
+        SetSelection(State.Collections.FirstOrDefault(list => list.SyncId == args.Value?.ToString()));
+        status = null;
+    }
+
+    private void SetSelection(LocalCollection? list)
+    {
+        selected = list;
+        name = list?.Name ?? "";
+        description = list?.Description ?? "";
+        items = list?.Items.ToList() ?? [];
+        confirmDelete = false;
+    }
+
+    private async Task SaveAsync()
+    {
+        var trimmed = name.Trim();
+        if (trimmed.Length is 0 or > 60 || description.Trim().Length > 500)
+        {
+            status = "Usa un nombre de hasta 60 caracteres y una descripción de hasta 500.";
+            return;
+        }
+        var draft = new LocalCollection(trimmed, description.Trim(), [.. items], selected?.SyncId ?? Guid.NewGuid().ToString("N"));
+        await ChangeAsync(draft);
+    }
+
+    private Task DeleteAsync() => ChangeAsync(null);
+
+    private async Task ChangeAsync(LocalCollection? draft)
+    {
+        var original = selected;
+        var profile = State.Profile.Id;
+        try
+        {
+            await State.ChangeAsync(data =>
+            {
+                if (!data.Collections.TryGetValue(profile, out var collections))
+                    data.Collections[profile] = collections = [];
+                var index = collections.FindIndex(list => list.SyncId == original?.SyncId);
+                if (original is not null && (index < 0 || !Matches(collections[index], original)))
+                    throw new InvalidOperationException("La lista cambió. Vuelve a seleccionarla antes de editar.");
+                if (draft is null)
+                    collections.RemoveAt(index);
+                else if (collections.Any(list => list.SyncId != draft.SyncId && list.Name == draft.Name))
+                    throw new InvalidOperationException("Ya tienes una lista con ese nombre.");
+                else if (index < 0)
+                    collections.Add(draft);
+                else
+                    collections[index] = draft;
+            });
+            SetSelection(draft);
+            status = draft is null ? "Lista eliminada." : "Lista guardada.";
+            await Changed.InvokeAsync();
+        }
+        catch (InvalidOperationException ex) { status = ex.Message; }
+        catch (IOException) { status = "No se pudo guardar la biblioteca."; }
+    }
+
+    private static bool Matches(LocalCollection current, LocalCollection original) =>
+        current.Name == original.Name && current.Description == original.Description &&
+        current.Items.Select(item => (item.Type, item.Id)).SequenceEqual(original.Items.Select(item => (item.Type, item.Id)));
+}

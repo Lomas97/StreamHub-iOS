@@ -1,0 +1,113 @@
+@implements IDisposable
+@inject IActiveProfileService Active
+
+<section class="hero" aria-label="Destacados" @onpointerenter="() => pointerInside = true" @onpointerleave="() => pointerInside = false"
+         @onfocusin="() => focusInside = true" @onfocusout="() => focusInside = false">
+    @if (!string.IsNullOrEmpty(backdrop))
+    {
+        <img class="fondo" src="@backdrop" alt="" />
+    }
+    <div class="velo"></div>
+    <div class="contenido">
+        @if (!string.IsNullOrEmpty(logo))
+        {
+            <h1><img class="title-logo" src="@logo" alt="@Media.DisplayTitle" /></h1>
+        }
+        else
+        {
+            <h1>@Media.DisplayTitle</h1>
+        }
+        <p class="hero-meta">
+            @if (Media.VoteAverage > 0) { <span>★ @Media.VoteAverage.ToString("0.0")</span> }
+            @if (Media.DisplayDate?.Length >= 4) { <span>@Media.DisplayDate[..4]</span> }
+            <span>@(MediaType == "tv" ? "Serie" : "Película")</span>
+        </p>
+        <p class="sinopsis">@Media.Overview</p>
+        <div class="botones">
+            <a class="btn-tv primario" data-nav href="@DetailHref">▶ Reproducir</a>
+            <a class="btn-tv" data-nav href="@Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(DetailHref, "info", "1")">Más información</a>
+            <button type="button" class="btn-tv" data-nav aria-pressed="@InWatchlist"
+                    @onclick="OnToggleWatchlist">@(InWatchlist ? "✓ En mi lista" : "+ Mi lista")</button>
+        </div>
+    </div>
+    @if (CanRotate)
+    {
+        <div class="hero-navigation" role="group" aria-label="Controles de destacados">
+            <button class="slider-button" type="button" aria-label="Destacado anterior" data-nav
+                    @onclick="() => OnRotate.InvokeAsync(-1)">
+                <span class="slider-icon slider-icon--previous" aria-hidden="true"></span>
+            </button>
+            <button class="slider-button" type="button" data-nav title="@RotationLabel" aria-label="@RotationLabel"
+                    @onclick="() => paused = !paused">
+                <span class="slider-icon @(paused ? "slider-icon--play" : "slider-icon--pause")" aria-hidden="true"></span>
+            </button>
+            <button class="slider-button" type="button" aria-label="Destacado siguiente" data-nav
+                    @onclick="() => OnRotate.InvokeAsync(1)">
+                <span class="slider-icon slider-icon--next" aria-hidden="true"></span>
+            </button>
+        </div>
+    }
+</section>
+
+@code {
+    [Inject] private ITmdbClient Tmdb { get; set; } = default!;
+
+    [Parameter, EditorRequired] public MediaSummary Media { get; set; } = default!;
+    [Parameter] public string MediaType { get; set; } = "movie";
+    [Parameter] public bool InWatchlist { get; set; }
+    [Parameter] public EventCallback OnToggleWatchlist { get; set; }
+
+    [Parameter] public bool CanRotate { get; set; }
+    [Parameter] public EventCallback<int> OnRotate { get; set; }
+
+    private readonly CancellationTokenSource lifetime = new();
+    private (string Type, int Id)? loadedTitle;
+    private string? backdrop;
+    private string? logo;
+    private bool paused, pointerInside, focusInside;
+    private string RotationLabel => paused ? "Activar rotación" : "Pausar rotación";
+    private string DetailHref => MediaType == "tv" ? $"/serie/{Media.Id}" : $"/pelicula/{Media.Id}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var title = (MediaType, Media.Id);
+        if (loadedTitle == title) return;
+        loadedTitle = title;
+        logo = null;
+        backdrop = null;
+        try
+        {
+            var image = await Tmdb.GetImageUrlAsync(Media.BackdropPath ?? Media.PosterPath, "w1280", lifetime.Token);
+            if (loadedTitle != title) return;
+            backdrop = image;
+            var mark = await Tmdb.GetTitleLogoAsync(title.MediaType, title.Id, Active.Language, lifetime.Token);
+            if (loadedTitle == title) logo = mark;
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (TmdbException) { }
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) _ = RotateAsync(lifetime.Token);
+    }
+
+    private async Task RotateAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(12));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+                if (CanRotate && !paused && !pointerInside && !focusInside)
+                    await InvokeAsync(() => OnRotate.InvokeAsync(1));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { if (!ct.IsCancellationRequested) await DispatchExceptionAsync(ex); }
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

@@ -1,0 +1,75 @@
+.hero {
+    position: relative;
+    min-height: clamp(23rem, 55vh, 37rem);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--surface);
+    margin-bottom: 1rem;
+}
+
+.fondo {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 35%;
+    border: 0;
+    pointer-events: none;
+}
+
+.velo {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, #08090e 2%, #08090eaa 38%, transparent 82%),
+                linear-gradient(0deg, #08090e 1%, transparent 62%);
+}
+
+.contenido {
+    position: relative;
+    max-width: min(43rem, 95%);
+    color: #fff;
+    padding: clamp(1rem, 4vw, 3rem);
+    display: flex;
+    flex-direction: column;
+    gap: .75rem;
+    justify-content: flex-end;
+    min-height: inherit;
+}
+
+h1 {
+    font-size: clamp(1.8rem, 4vw, 3.5rem);
+    margin: 0;
+}
+
+.sinopsis {
+    font-size: clamp(1rem, 1.3vw, 1.5rem);
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    margin: 0;
+}
+
+.botones {
+    display: flex;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.title-logo { display: block; max-width: min(24rem, 85%); max-height: 8rem; object-fit: contain; object-position: left; }
+.hero-meta, .hero-navigation { display: flex; gap: .8rem; flex-wrap: wrap; margin: 0; }
+.hero-meta { color: #e0e7ed; font-size: .95rem; }
+.hero-navigation .btn-tv { min-height: 2rem; padding-block: .2rem; }
+.fondo { animation: hero-reveal .35s ease-out; }
+@keyframes hero-reveal { from { opacity: .5; } to { opacity: 1; } }
+
+.hero:has(.hero-navigation) .contenido { padding-bottom: clamp(4.3rem, 10vw, 5.2rem); }
+.hero-navigation {
+    position: absolute;
+    inset: auto clamp(1rem, 3vw, 2rem) clamp(.85rem, 3vw, 1.6rem) auto;
+    gap: .35rem;
+    flex-wrap: nowrap;
+}
+.hero-navigation .slider-button { background: #080a0fbb; color: #fff; border-color: #ffffff30; }
+.hero-navigation .slider-button:hover { background: #141922; border-color: #ffffff75; }

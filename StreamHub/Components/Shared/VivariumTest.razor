@@ -1,0 +1,65 @@
+@implements IDisposable
+@inject StreamingProviderDiagnostics Diagnostics
+
+<form class="formulario" @onsubmit="CheckAsync" @onsubmit:preventDefault>
+    <label>URL del episodio en Vivarium
+        <input class="campo" type="url" data-nav maxlength="1024" @bind="input" />
+    </label>
+    <button type="submit" class="btn-tv sutil" data-nav disabled="@busy">Probar en StreamHub</button>
+</form>
+@if (page is not null)
+{
+    <iframe @key="page" src="@(page)" title="Prueba de Vivarium"
+            sandbox="allow-scripts allow-same-origin"
+            allow="fullscreen; camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'"
+            allowfullscreen referrerpolicy="strict-origin-when-cross-origin"
+            style="display:block;width:100%;min-height:18rem;aspect-ratio:16/9;border:0;background:#000"></iframe>
+}
+@if (result is not null)
+{
+    <p role="status">@result</p>
+}
+
+<section data-vivarium-hls>
+    <h3>Prueba de vídeo HLS</h3>
+    <label>URL vigente de master.m3u8
+        <input class="campo" type="url" data-nav maxlength="4096" data-vivarium-manifest autocomplete="off" />
+    </label>
+    <button type="button" class="btn-tv sutil" data-nav data-vivarium-play>Cargar vídeo</button>
+    <video controls playsinline preload="metadata" crossorigin="anonymous" data-vivarium-video
+           style="display:block;width:100%;aspect-ratio:16/9;background:#000" hidden></video>
+    <p data-vivarium-status role="status"></p>
+</section>
+
+<VivariumEvents />
+
+@code {
+    private readonly CancellationTokenSource lifetime = new();
+    private string? input;
+    private Uri? page;
+    private string? result;
+    private bool busy;
+
+    private async Task CheckAsync()
+    {
+        if (busy) return;
+        page = VivariumProbe.ParseEpisodePage(input);
+        if (page is null)
+        {
+            result = "Pega la dirección HTTPS de un episodio abierto en Vivarium.";
+            return;
+        }
+
+        busy = true;
+        result = "Comprobando la respuesta HTTP…";
+        try { result = await Diagnostics.CheckVivariumFrameAsync(page, lifetime.Token); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { busy = false; }
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

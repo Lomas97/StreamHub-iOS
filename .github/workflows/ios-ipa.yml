@@ -2,8 +2,30 @@ name: StreamHub iOS IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      edition:
+        description: Edición que se va a empaquetar
+        type: choice
+        options: [friends, personal]
+        required: true
+      version:
+        description: Versión distribuida
+        type: string
+        required: true
+      build:
+        description: Número de compilación
+        type: number
+        required: true
+      minimum_version:
+        description: Versión mínima compatible
+        type: string
+        required: true
+      notes:
+        description: Novedades de la versión
+        type: string
+        required: true
   push:
-    branches: [main]
+    branches: [build/2.9.0-b29-local]
     paths:
       - '.github/workflows/ios-ipa.yml'
       - 'mobile/ios/**'
@@ -17,8 +39,14 @@ permissions:
 jobs:
   ipa:
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 35
+    strategy:
+      matrix:
+        edition: [friends, personal]
     steps:
+      - name: Validar el canal de compilación
+        if: matrix.edition == 'personal' && !github.event.repository.private
+        run: exit 1
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -35,21 +63,37 @@ jobs:
           echo '{"sdk":{"version":"10.0.100","rollForward":"disable"}}' > global.json
           dotnet workload install maui-ios --version 10.0.100
 
+      - name: Test shared StreamHub code
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          python3 -m unittest discover -s mobile/ios -v
+          dotnet run --project StreamHub.Tests/StreamHub.Tests.csproj -c Release
+
       - name: Build and validate both iPhone IPAs
+        env:
+          STREAMHUB_IOS_EDITION: ${{ matrix.edition }}
+          STREAMHUB_RELEASE_VERSION: '2.9.0'
+          STREAMHUB_RELEASE_BUILD: '29'
+          STREAMHUB_MINIMUM_VERSION: '2.8.2'
+          STREAMHUB_RELEASE_NOTES: 'Validacion privada de configuracion firmada'
+          StreamHubManifestUrl: ${{ vars[format('STREAMHUB_{0}_MANIFEST_URL', matrix.edition == 'personal' && 'PERSONAL' || 'FRIENDS')] }}
+          StreamHubPublicKeyBase64: ${{ vars[format('STREAMHUB_{0}_PUBLIC_KEY_BASE64', matrix.edition == 'personal' && 'PERSONAL' || 'FRIENDS')] }}
         run: bash mobile/ios/package-ipa.sh "${{ runner.temp }}/streamhub-ipas"
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: StreamHub-iOS
-          path: ${{ runner.temp }}/streamhub-ipas/StreamHub.ipa
+          name: StreamHub-iOS-${{ matrix.edition }}-2.9.0
+          path: |
+            ${{ runner.temp }}/streamhub-ipas/StreamHub.ipa
+            ${{ runner.temp }}/streamhub-ipas/StreamHub.ipa.json
           if-no-files-found: error
           retention-days: 30
 
       - name: Upload ad hoc IPA
         uses: actions/upload-artifact@v4
         with:
-          name: StreamHub-AdHoc
+          name: StreamHub-AdHoc-${{ matrix.edition }}
           path: ${{ runner.temp }}/streamhub-ipas/StreamHub-AdHoc.ipa
           if-no-files-found: error
           retention-days: 30

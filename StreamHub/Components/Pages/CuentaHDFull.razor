@@ -1,0 +1,129 @@
+﻿@page "/ajustes/hdfull"
+@inject IHDFullClient HDFull
+@inject NavigationManager Navigation
+@inject IActiveProfileService Active
+
+<PageTitle>Cuenta de HDFull · StreamHub</PageTitle>
+<h1>Cuenta de HDFull</h1>
+
+<div class="formulario">
+    @if (Active.Current is null && !busy)
+    {
+        <a class="btn-tv" data-nav href="@(FromSetup ? "/perfiles?paraHdfull=true" : "/perfiles")">Seleccionar perfil</a>
+    }
+    @if (account is not null)
+    {
+        <p role="status">Cuenta vinculada: @account.Username · @account.Host</p>
+        <p role="status">@(account.Connected ? "Sesión confirmada." : account.Message)</p>
+        <div class="acciones">
+            <button type="button" class="btn-tv" data-nav disabled="@busy" @onclick="SignOutAsync">Cerrar sesión y desvincular</button>
+        </div>
+    }
+    @if (Active.Current is not null && account?.Connected != true && !AllowsCredentials)
+    {
+        <p role="alert">Abre StreamHub mediante HTTPS para iniciar sesión.</p>
+    }
+    else if (Active.Current is not null && account?.Connected != true)
+    {
+        <form method="post" @onsubmit="SignInAsync" @onsubmit:preventDefault>
+            <label for="hdfull-username">Usuario de HDFull</label>
+            <input id="hdfull-username" class="campo" data-nav autocomplete="username" required
+                   disabled="@busy" @bind="username" @bind:event="oninput" />
+            <label for="hdfull-password">Contraseña</label>
+            <input id="hdfull-password" class="campo" data-nav type="password" autocomplete="current-password"
+                   required disabled="@busy" @bind="password" @bind:event="oninput" />
+            <div class="acciones">
+                <button type="submit" class="btn-tv primario" data-nav disabled="@busy">Iniciar sesión</button>
+            </div>
+        </form>
+    }
+
+    @if (busy)
+    {
+        <p role="status">Comunicando con HDFull…</p>
+    }
+    @if (error is not null)
+    {
+        <p role="alert">@error</p>
+        @if (challenge)
+        {
+            <a class="btn-tv" data-nav href="https://www.dominioshdfull.com/" target="_blank"
+               rel="noopener noreferrer">Abrir HDFull en el navegador</a>
+        }
+    }
+    @if (FromSetup)
+    {
+        <a class="btn-tv" data-nav href="/inicializacion?paso=4">Volver a la inicialización</a>
+    }
+    <a class="btn-tv" data-nav href="/ajustes">Volver a ajustes</a>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "desdeInicializacion")] public bool FromSetup { get; set; }
+
+    private string username = string.Empty;
+    private string password = string.Empty;
+    private string? error;
+    private bool busy;
+    private bool challenge;
+    private HDFullAccountStatus? account;
+
+    private bool AllowsCredentials => new Uri(Navigation.Uri) is var uri &&
+        (uri.Scheme == Uri.UriSchemeHttps || uri.IsLoopback);
+
+    protected override Task OnInitializedAsync() => RunAsync(RefreshAsync);
+
+    private async Task RefreshAsync()
+    {
+        account = await HDFull.GetAccountAsync();
+        if (account is not null)
+            username = account.Username;
+    }
+
+    private async Task SignInAsync()
+    {
+        if (busy || !AllowsCredentials)
+            return;
+
+        var submittedPassword = password;
+        password = string.Empty;
+        await RunAsync(async () =>
+        {
+            await HDFull.SignInAsync(username, submittedPassword);
+            await RefreshAsync();
+        });
+    }
+
+    private Task SignOutAsync() => RunAsync(async () =>
+    {
+        try { await HDFull.SignOutAsync(); }
+        finally
+        {
+            account = null;
+            username = string.Empty;
+        }
+    }, signingOut: true);
+
+    private async Task RunAsync(Func<Task> action, bool signingOut = false)
+    {
+        if (busy)
+            return;
+
+        busy = true;
+        error = null;
+        challenge = false;
+        try
+        {
+            await action();
+        }
+        catch (HDFullException ex)
+        {
+            challenge = ex.Failure == HDFullFailure.Cloudflare;
+            error = signingOut ? $"Se borró la sesión de StreamHub. HDFull no confirmó el cierre. {ex.Message}" : ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

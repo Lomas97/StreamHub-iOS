@@ -1,0 +1,224 @@
+@implements IDisposable
+@inject ITmdbClient Tmdb
+@inject ILogger<OscarArchiveGrid> Logger
+
+<div class="oscar-filters" role="group" aria-label="Filtros del archivo de los Óscar">
+    <label>Título
+        <input type="search" class="campo" data-nav @bind="title" @bind:after="ResetPageAsync" />
+    </label>
+    <label>Década de estreno
+        <select class="campo" data-nav @bind="decade" @bind:after="ResetPageAsync">
+            <option value="0">Todas</option>
+            @foreach (var year in decades)
+            {
+                <option value="@year">@year–@(year + 9)</option>
+            }
+        </select>
+    </label>
+    <label>Categoría del Óscar
+        <select class="campo" data-nav @bind="category" @bind:after="ResetPageAsync">
+            <option value="">Todas</option>
+            @foreach (var item in categories)
+            {
+                <option value="@item" title="@item">@(item.Length > 45 ? item[..44] + "…" : item)</option>
+            }
+        </select>
+    </label>
+    <label>Orden
+        <select class="campo" data-nav @bind="sort" @bind:after="ResetPageAsync">
+            <option value="score">Mejor nota de TMDB</option>
+            <option value="newest">Más recientes</option>
+            <option value="title">Título de la A a la Z</option>
+        </select>
+    </label>
+    <button type="button" class="btn-tv sutil" data-nav @onclick="ClearFilters">Limpiar filtros</button>
+</div>
+<p role="status">@filtered.Length de @Snapshot.Films.Length películas del archivo</p>
+@if (sort == "score")
+{
+    <p class="catalog-note">Orden por nota entre las películas mostradas. Carga más para incluirlas en el orden.</p>
+}
+@if (loading) { <p role="status">Cargando carátulas…</p> }
+@if (filtered.Length == 0) { <p>Ninguna película coincide con esos filtros.</p> }
+<div class="oscar-grid">
+    @foreach (var film in VisibleFilms())
+    {
+        var nominations = film.Candidatures.OrderBy(nomination => nomination.Priority)
+            .ThenByDescending(nomination => nomination.Winner).ToArray();
+        IEnumerable<OscarArchiveNomination> highlighted = category.Length == 0 ? nominations :
+            nominations.OrderByDescending(nomination => string.Equals(nomination.Label, category,
+                StringComparison.CurrentCultureIgnoreCase));
+        var movie = resolved.GetValueOrDefault(film.Id);
+        <article class="archive-film" @key="film.Id">
+            @if (movie is not null && !string.IsNullOrWhiteSpace(movie.PosterPath))
+            {
+                <MediaCard Media="movie" MediaType="movie" />
+            }
+            else
+            {
+                var displayTitle = movie?.DisplayTitle ?? film.Title;
+                <div class="archive-poster-slot">
+                <a class="archive-placeholder"
+                   href="@(movie is null ? null : $"/pelicula/{movie.Id}")"
+                   data-nav="@(movie is null ? null : "")"
+                   aria-label="@displayTitle">
+                    <div class="archive-placeholder__poster">
+                        <img src="/streamhub.svg" alt="" />
+                        <span>Sin cartel</span>
+                    </div>
+                    <div class="archive-placeholder__meta">
+                        <span class="archive-placeholder__title" title="@displayTitle">@displayTitle</span>
+                        @if (film.Year is { } year) { <small>@year</small> }
+                    </div>
+                </a>
+                @if (movie is not null)
+                {
+                    <WatchlistQuickAction ItemId="movie.Id" Type="movie" Title="@displayTitle" />
+                }
+                </div>
+            }
+            <div class="archive-awards">
+                @foreach (var nomination in highlighted.DistinctBy(nomination => nomination.Label).Take(2))
+                {
+                    <span class="archive-awards__badge">@nomination.Label</span>
+                }
+                <details>
+                    <summary data-nav>Candidaturas</summary>
+                    <ul>
+                        @foreach (var nomination in nominations)
+                        {
+                            <li>
+                                <strong>@nomination.Label</strong>
+                                @if (!string.IsNullOrWhiteSpace(nomination.Nominee))
+                                {
+                                    <span> · @nomination.Nominee</span>
+                                }
+                                @if (nomination.Winner) { <span class="archive-awards__won">Ganó</span> }
+                            </li>
+                        }
+                    </ul>
+                </details>
+            </div>
+        </article>
+    }
+</div>
+@if (filtered.Length > visible)
+{
+    <button type="button" class="btn-tv oscar-more" data-nav @onclick="ShowMoreAsync">Mostrar más películas</button>
+}
+
+@code {
+    [Parameter, EditorRequired] public OscarArchiveSnapshot Snapshot { get; set; } = default!;
+    [Parameter, EditorRequired] public string Language { get; set; } = default!;
+    private const int PageSize = 30;
+    private readonly SemaphoreSlim slots = new(4);
+    private readonly Dictionary<int, MediaSummary?> resolved = [];
+    private OscarArchiveSnapshot? previousSnapshot;
+    private string? previousLanguage;
+    private CancellationTokenSource? request;
+    private OscarArchiveFilm[] filtered = [];
+    private int[] decades = [];
+    private string[] categories = [];
+    private string title = "", category = "", sort = "newest";
+    private int decade, visible = PageSize;
+    private bool loading;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (previousSnapshot == Snapshot && previousLanguage == Language) return;
+        previousSnapshot = Snapshot;
+        previousLanguage = Language;
+        resolved.Clear();
+        decades = Snapshot.Films.Where(film => film.Year > 0).Select(film => film.Year!.Value / 10 * 10)
+            .Distinct().OrderDescending().ToArray();
+        categories = Snapshot.Films.SelectMany(film => film.Candidatures)
+            .Select(nomination => nomination.Label).Distinct(StringComparer.CurrentCultureIgnoreCase)
+            .Order(StringComparer.CurrentCultureIgnoreCase).ToArray();
+        if (!categories.Contains(category, StringComparer.CurrentCultureIgnoreCase)) category = "";
+        await ResetPageAsync();
+    }
+
+    private Task ResetPageAsync()
+    {
+        visible = PageSize;
+        var input = title.Trim();
+        var compare = System.Globalization.CultureInfo.CurrentCulture.CompareInfo;
+        const System.Globalization.CompareOptions comparison = System.Globalization.CompareOptions.IgnoreNonSpace |
+            System.Globalization.CompareOptions.IgnoreCase;
+        var rows = Snapshot.Films.Where(film =>
+            (decade == 0 || film.Year / 10 * 10 == decade) &&
+            (category.Length == 0 || film.Candidatures.Any(nomination =>
+                string.Equals(nomination.Label, category, StringComparison.CurrentCultureIgnoreCase))) &&
+            (input.Length == 0 || compare.IndexOf(film.Title, input, comparison) >= 0 ||
+                compare.IndexOf(film.OriginalTitle ?? "", input, comparison) >= 0 ||
+                resolved.GetValueOrDefault(film.Id) is { } movie &&
+                compare.IndexOf(movie.DisplayTitle, input, comparison) >= 0));
+        filtered = (sort == "title" ? rows.OrderBy(film => film.Title, StringComparer.CurrentCultureIgnoreCase) :
+            rows.OrderByDescending(film => film.Year)).ToArray();
+        return LoadVisibleAsync();
+    }
+
+    private Task ClearFilters()
+    {
+        title = "";
+        category = "";
+        decade = 0;
+        sort = "newest";
+        return ResetPageAsync();
+    }
+
+    private IEnumerable<OscarArchiveFilm> VisibleFilms()
+    {
+        var page = filtered.Take(visible);
+        return sort != "score" ? page : page.OrderByDescending(film => resolved.GetValueOrDefault(film.Id)?.VoteAverage ?? 0);
+    }
+
+    private Task ShowMoreAsync()
+    {
+        visible += PageSize;
+        return LoadVisibleAsync();
+    }
+
+    private async Task LoadVisibleAsync()
+    {
+        request?.Cancel();
+        using var pending = new CancellationTokenSource();
+        request = pending;
+        var ct = pending.Token;
+        var language = Language;
+        var missing = filtered.Take(visible).Where(film => film.Imdb is not null && !resolved.ContainsKey(film.Id)).ToArray();
+        loading = missing.Length > 0;
+        try
+        {
+            await Task.WhenAll(missing.Select(LoadFilmAsync));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally
+        {
+            if (request == pending)
+            {
+                request = null;
+                loading = false;
+            }
+        }
+
+        async Task LoadFilmAsync(OscarArchiveFilm film)
+        {
+            await slots.WaitAsync(ct);
+            try
+            {
+                var match = await Tmdb.FindMovieByImdbAsync(film.Imdb!, language, ct);
+                if (ct.IsCancellationRequested) return;
+                resolved[film.Id] = match;
+                if (sort != "score") await InvokeAsync(StateHasChanged);
+            }
+            catch (Exception ex) when ((ex is TmdbException or HttpRequestException or OperationCanceledException) && !ct.IsCancellationRequested)
+            {
+                Logger.LogDebug(ex, "No se pudo cargar la ficha TMDB del título del archivo {FilmId}.", film.Id);
+            }
+            finally { slots.Release(); }
+        }
+    }
+
+    public void Dispose() => request?.Cancel();
+}

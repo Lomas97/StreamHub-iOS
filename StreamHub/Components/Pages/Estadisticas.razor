@@ -1,0 +1,70 @@
+@page "/estadisticas"
+@rendermode AppRenderModes.Server
+@inherits ProfileComponentBase
+@inject IProgressService Progress
+
+<PageTitle>Estadísticas · StreamHub</PageTitle>
+<h1>Estadísticas</h1>
+@if (!Ready) { <CatalogSkeleton /> }
+else if (Error is not null) { <ErrorState Message="@Error" OnRetry="ReloadAsync" /> }
+else if (activity.Count == 0 && sessions.Count == 0)
+{
+    <p>Todavía no hay actividad de reproducción en este perfil.</p>
+}
+else
+{
+    <dl class="stat-totals">
+        <div><dt>Películas vistas</dt><dd>@activity.Count(item => item.MediaType == "movie" && item.Watched)</dd></div>
+        <div><dt>Episodios vistos</dt><dd>@activity.Count(item => item.MediaType == "tv" && item.Watched)</dd></div>
+        <div><dt>Series con actividad</dt><dd>@activity.Where(item => item.MediaType == "tv").Select(item => item.TmdbId).Distinct().Count()</dd></div>
+    </dl>
+    @if (sessions.Count > 0)
+    {
+        <h2>Tiempo efectivo</h2>
+        <dl class="stat-totals">
+            <div><dt>Total</dt><dd>@FormatTime(sessions.Sum(item => item.EffectiveSeconds))</dd></div>
+            <div><dt>Últimos 7 días</dt><dd>@FormatTime(Since(DateTime.UtcNow.AddDays(-7)))</dd></div>
+            <div><dt>Este mes</dt><dd>@FormatTime(Since(new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1)))</dd></div>
+            <div><dt>Este año</dt><dd>@FormatTime(Since(new DateTime(DateTime.UtcNow.Year, 1, 1)))</dd></div>
+        </dl>
+    }
+    <h2>Actividad reciente</h2>
+    <p>Última actualización registrada por película o episodio.</p>
+    <ul class="stat-activity">
+        @foreach (var day in days)
+        {
+            <li>
+                <span>@day.Date.ToString("dd/MM")</span>
+                <meter min="0" max="@MaxActivity" value="@day.Count" aria-label="@($"{day.Date:dd/MM}: {day.Count} títulos o episodios actualizados")"></meter>
+                <strong>@day.Count</strong>
+            </li>
+        }
+    </ul>
+    <a class="btn-tv" data-nav href="/historial">Ver historial</a>
+}
+
+@code {
+    private List<PlaybackHistoryEntry> activity = [];
+    private List<PlaybackSession> sessions = [];
+
+    private double Since(DateTime date) => sessions.Where(item => item.LastActivity >= date).Sum(item => item.EffectiveSeconds);
+
+    private static string FormatTime(double seconds) =>
+        seconds < 60 ? $"{Math.Floor(seconds):0} s" :
+        $"{Math.Floor(seconds / 3600):0} h {Math.Floor(seconds % 3600 / 60):0} min";
+    private (DateTime Date, int Count)[] days = [];
+    private int MaxActivity => Math.Max(1, days.Select(day => day.Count).DefaultIfEmpty().Max());
+
+    protected override bool RefreshOnLibrarySync => true;
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        activity = await Progress.GetHistoryAsync(Profile!.Id, ct);
+        sessions = await Progress.GetSessionsAsync(Profile.Id, ct);
+        var grouped = activity.GroupBy(item => item.UpdatedAt.ToLocalTime().Date)
+            .ToDictionary(group => group.Key, group => group.Count());
+        var today = DateTime.Today;
+        days = Enumerable.Range(0, 7).Select(offset => today.AddDays(offset - 6))
+            .Select(date => (date, grouped.GetValueOrDefault(date))).ToArray();
+    }
+}

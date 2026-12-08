@@ -1,0 +1,192 @@
+@page "/reproductor/cuevana/{MovieId:int}"
+@implements IDisposable
+@inject ITmdbClient Tmdb
+@inject MediaSources Sources
+@inject IJSRuntime JS
+@inject ILogger<ReproductorCuevana> Logger
+
+<PageTitle>Reproductor Cuevana · StreamHub</PageTitle>
+
+<section style="max-width:1500px;margin:0 auto;padding:1rem">
+    <header>
+        <a class="btn-tv" data-nav href="@($"/pelicula/{MovieId}?language={PlaybackLanguage}")">← Volver a la película</a>
+        <h1>@(title ?? "Reproductor Cuevana")</h1>
+    </header>
+    @if (loading)
+    {
+        <p role="status">Buscando una fuente en Cuevana…</p>
+    }
+    else if (player is not null)
+    {
+        <iframe @key="(player, desktopHost)" src="@player" title="@($"Reproductor {CuevanaLinkResolver.PlayerName(player)}")" allowfullscreen
+                sandbox="@(!desktopHost || !CuevanaLinkResolver.SupportsVerifiedUnsandboxedEmbed(player) ? "allow-scripts allow-same-origin" : null)"
+                allow="autoplay; fullscreen; encrypted-media; picture-in-picture; camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'"
+                referrerpolicy="strict-origin-when-cross-origin"
+                style="display:block;width:100%;aspect-ratio:16/9;border:0;background:#000"></iframe>
+        <p role="status">Servidor @CuevanaLinkResolver.PlayerName(player) · Fuente @(playerIndex + 1) de @players.Count</p>
+        <label>Proveedor y servidor
+            <select class="campo" data-nav @onchange="SelectServer">
+                @for (var index = 0; index < players.Count; index++)
+                {
+                    <option value="@index" selected="@(playerIndex == index)">Cuevana · @CuevanaLinkResolver.PlayerName(players[index])</option>
+                }
+            </select>
+        </label>
+    }
+    else
+    {
+        <p role="alert">@error</p>
+        <form class="formulario" @onsubmit="OpenPlayerLink" @onsubmit:preventDefault>
+            <label for="cuevana-player-url">Enlace directo de un reproductor compatible</label>
+            <input id="cuevana-player-url" class="campo" data-nav type="url" maxlength="2048" required @bind="playerLink" />
+            <button class="btn-tv" data-nav type="submit">Abrir en StreamHub</button>
+            @if (playerError is not null)
+            {
+                <p role="alert">@playerError</p>
+            }
+        </form>
+    }
+    @if (availableLanguages.Count > 1 || availableLanguages.Count == 1 && players.Count == 0)
+    {
+        <div class="acciones" role="group" aria-label="Idiomas disponibles">
+            @foreach (var language in availableLanguages)
+            {
+                <button type="button" class="btn-tv" data-nav aria-pressed="@(selectedLanguage == language)"
+                    @onclick="() => SelectLanguage(language)">@HDFullPlaybackSelection.Label(language)</button>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    private bool desktopHost;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            desktopHost = await JS.InvokeAsync<bool>("streamhub.isDesktopHost");
+            if (desktopHost) StateHasChanged();
+        }
+        catch (JSDisconnectedException) { }
+        catch (JSException) { Logger.LogDebug("No se pudo detectar el host de escritorio."); }
+    }
+
+    [Parameter] public int MovieId { get; set; }
+    [SupplyParameterFromQuery(Name = "language")] public string? Language { get; set; }
+
+    private string PlaybackLanguage => Language is "es-MX" or "en-US" ? Language : "es-ES";
+    private CancellationTokenSource? request;
+    private IReadOnlyList<PlaybackSource> options = [];
+    private IReadOnlyList<string> availableLanguages = [];
+    private string? selectedLanguage;
+    private IReadOnlyList<Uri> players = [];
+    private int playerIndex;
+    private Uri? player => playerIndex < players.Count ? players[playerIndex] : null;
+    private string? title;
+    private string? error;
+    private string? playerLink;
+    private string? playerError;
+    private bool loading;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        request?.Cancel();
+        using var current = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        request = current;
+        var language = PlaybackLanguage;
+        options = [];
+        availableLanguages = [];
+        players = [];
+        playerIndex = 0;
+        title = null;
+        error = null;
+        playerLink = null;
+        playerError = null;
+        loading = true;
+        try
+        {
+            var movie = MovieId > 0 ? await Tmdb.GetDetailAsync("movie", MovieId, language, current.Token) : null;
+            if (movie?.DisplayDate?.Split('-')[0] is not { Length: 4 } year || string.IsNullOrWhiteSpace(movie.DisplayTitle))
+            {
+                if (request == current)
+                    error = "No pude identificar la película y su año para buscarla en Cuevana.";
+                return;
+            }
+
+            var cuevana = Sources.Get("cuevana");
+            var matches = await cuevana.SearchAsync(new(movie.DisplayTitle, movie.OriginalTitle, year, "movie", language), current.Token);
+            var match = matches.FirstOrDefault();
+            var result = match is null ? null : await cuevana.GetPlaybackAsync(match, null, current.Token);
+            if (request == current)
+            {
+                title = movie.DisplayTitle;
+                options = result?.Options ?? [];
+                availableLanguages = options.Select(option => option.LanguageCode).OfType<string>().Distinct().ToArray();
+                SelectLanguage(language);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (request == current)
+                error = "La búsqueda en Cuevana superó el tiempo de espera.";
+        }
+        catch (CuevanaRequestException ex)
+        {
+            Logger.LogWarning("Cuevana para la película {MovieId}: {Failure}", MovieId, ex.Message);
+            if (request == current)
+                error = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("No se pudo preparar Cuevana para la película {MovieId}: {Failure}", MovieId, ex.GetType().Name);
+            if (request == current)
+                error = "No se pudo consultar Cuevana en este momento.";
+        }
+        finally
+        {
+            if (request == current)
+            {
+                request = null;
+                loading = false;
+            }
+        }
+    }
+
+    private void SelectLanguage(string language)
+    {
+        selectedLanguage = language;
+        players = options.Where(option => option.LanguageCode == language)
+            .Select(option => option.Url).OfType<Uri>().ToArray();
+        playerIndex = 0;
+        error = players.Count == 0 ? $"Cuevana no devolvió un servidor compatible en {HDFullPlaybackSelection.Label(language)} para esta película." : null;
+    }
+
+    private void OpenPlayerLink()
+    {
+        if (!CuevanaLinkResolver.TryPlayer(playerLink, out var destination))
+        {
+            playerError = "Pega el enlace HTTPS directo de un servidor de Cuevana compatible.";
+            return;
+        }
+
+        players = [destination!];
+        playerIndex = 0;
+        playerLink = null;
+        playerError = null;
+    }
+
+    private void SelectServer(ChangeEventArgs args)
+    {
+        if (int.TryParse(args.Value?.ToString(), out var index) && index >= 0 && index < players.Count)
+            playerIndex = index;
+    }
+
+    public void Dispose()
+    {
+        var pending = request;
+        request = null;
+        pending?.Cancel();
+    }
+}

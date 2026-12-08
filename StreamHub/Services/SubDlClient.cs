@@ -8,18 +8,23 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace StreamHub.Services;
 
-public sealed class SubDlClient(IHttpClientFactory clients, IConfiguration configuration, IMemoryCache? cache = null)
+public sealed class SubDlClient(IHttpClientFactory clients, IConfiguration configuration, IMemoryCache? cache = null,
+    RemoteConfiguration? remote = null)
 {
     private const int MaxFile = 2 * 1024 * 1024;
     private static readonly Encoding StrictUtf8 = new UTF8Encoding(false, true);
     private static readonly Encoding Windows1252 = CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
     internal const string SearchHost = "api.subdl.com";
     internal const string DownloadHost = "dl.subdl.com";
-    public bool Enabled => !string.IsNullOrWhiteSpace(configuration["SubDL:ApiKey"]);
+    public bool Configured => !string.IsNullOrWhiteSpace(configuration["SubDL:ApiKey"]);
+    public bool Enabled => IsAvailable(remote?.For("subdl"));
+
+    private bool IsAvailable(RemoteServicePolicy? policy) => Configured &&
+        (policy is null || remote!.IsAvailable(policy, enabledByDefault: true, userEnabled: null));
 
     public async Task<string> CheckAccountAsync(CancellationToken ct)
     {
-        if (!Enabled)
+        if (!Configured)
             return "Falta configurar la clave de SubDL.";
 
         try
@@ -49,10 +54,12 @@ public sealed class SubDlClient(IHttpClientFactory clients, IConfiguration confi
     public async Task<IReadOnlyList<SubtitleCue>> FindAsync(SourceQuery query, SourceEpisode? episode, CancellationToken ct,
         string language = "es")
     {
-        if (!Enabled || query.TmdbId is not > 0 || query.MediaType is not ("movie" or "tv") ||
+        var policy = remote?.For("subdl");
+        if (!IsAvailable(policy) || query.TmdbId is not > 0 || query.MediaType is not ("movie" or "tv") ||
             query.MediaType == "tv" && episode is null)
             return [];
-        var cacheKey = (nameof(SubDlClient), query.MediaType, query.TmdbId, episode, language);
+        var searchEndpoint = policy?.Endpoint ?? RemoteServiceEndpoints.SubDlSearch;
+        var cacheKey = (nameof(SubDlClient), searchEndpoint, query.MediaType, query.TmdbId, episode, language);
         if (cache is not null && cache.TryGetValue<IReadOnlyList<SubtitleCue>>(cacheKey, out var stored) && stored is not null)
             return stored;
 
@@ -73,13 +80,16 @@ public sealed class SubDlClient(IHttpClientFactory clients, IConfiguration confi
             parameters["episode_number"] = episode.Number.ToString(CultureInfo.InvariantCulture);
         }
 
-        var endpoint = QueryHelpers.AddQueryString($"https://{SearchHost}/api/v1/subtitles", parameters);
+        using var timeout = policy is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (policy is not null) timeout!.CancelAfter(TimeSpan.FromSeconds(policy.TimeoutSeconds));
+        var requestToken = timeout?.Token ?? ct;
+        var endpoint = QueryHelpers.AddQueryString(searchEndpoint, parameters);
         using var search = clients.CreateClient(SearchHost);
-        using var response = await search.GetAsync(endpoint, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var response = await search.GetAsync(endpoint, HttpCompletionOption.ResponseHeadersRead, requestToken);
         if (!response.IsSuccessStatusCode)
             throw new InvalidDataException($"SubDL devolvió HTTP {(int)response.StatusCode} al buscar.");
-        await response.Content.LoadIntoBufferAsync(MaxFile, ct);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        await response.Content.LoadIntoBufferAsync(MaxFile, requestToken);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(requestToken));
         if (!json.RootElement.TryGetProperty("status", out var success) || success.ValueKind != JsonValueKind.True)
             throw new InvalidDataException("SubDL no aceptó la búsqueda.");
 
@@ -89,14 +99,14 @@ public sealed class SubDlClient(IHttpClientFactory clients, IConfiguration confi
         int? downloadFailure = null;
         foreach (var fileUrl in files)
         {
-            using var file = await download.GetAsync(fileUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var file = await download.GetAsync(fileUrl, HttpCompletionOption.ResponseHeadersRead, requestToken);
             if (!file.IsSuccessStatusCode)
             {
                 downloadFailure = (int)file.StatusCode;
                 continue;
             }
-            await file.Content.LoadIntoBufferAsync(MaxFile, ct);
-            var bytes = await file.Content.ReadAsByteArrayAsync(ct);
+            await file.Content.LoadIntoBufferAsync(MaxFile, requestToken);
+            var bytes = await file.Content.ReadAsByteArrayAsync(requestToken);
             IReadOnlyList<SubtitleCue> cues;
             try
             {
