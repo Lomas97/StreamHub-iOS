@@ -560,7 +560,7 @@ else
                     var option = options[index];
                     <button class="m-row" aria-pressed="@(sourceIndex == index ? "true" : "false")" @onclick="() => ChangeSource(index)">
                         <MobileIcon Name="tv" /><span><strong>@SourceName(option)</strong>
-                            <small>@string.Join(" · ", new[] { option.Audio, option.Quality }.Where(value => !string.IsNullOrWhiteSpace(value)))</small></span>
+                            <small>@string.Join(" · ", new[] { PlaybackLanguage.HasVersionAudio(option) ? option.Audio : "Idioma por confirmar", option.Quality }.Where(value => !string.IsNullOrWhiteSpace(value)))</small></span>
                         <MobileIcon Name="@(sourceIndex == index ? "check" : "right")" />
                     </button>
                 }

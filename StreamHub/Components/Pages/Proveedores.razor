@@ -7,6 +7,8 @@
 @inject ProviderPreferences Preferences
 @inject RemoteConfiguration Remote
 @inject ProviderMeasurements Measurements
+@inject IHDFullClient HDFull
+@inject Microsoft.Extensions.Options.IOptions<HDFullOptions> HDFullSettings
 @implements IDisposable
 
 <PageTitle>Proveedores</PageTitle>
@@ -56,17 +58,29 @@ else
         </table>
     </div>
 </details>
-<details>
-    <summary data-nav>Proveedores instalados y estadísticas de reproducción</summary>
+<details open>
+    <summary data-nav>Proveedores instalados y diagnóstico</summary>
+    <p>La comprobación consulta la base indicada. Para investigar una ficha concreta usa su URL pública en ScraperLab.</p>
     <div class="catalogo-proveedores">
         <table>
-            <thead><tr><th>Proveedor</th><th>Perfil</th><th>Películas</th><th>Series</th><th>Última consulta</th><th>Resultados</th><th>Errores</th><th>Latencia media</th></tr></thead>
+            <thead><tr><th>Proveedor</th><th>Origen</th><th>Perfil</th><th>Películas</th><th>Series</th><th>Última consulta</th><th>Resultados</th><th>Errores</th><th>Latencia media</th></tr></thead>
             <tbody>
                 @foreach (var provider in Sources.For("movie").Concat(Sources.For("tv")).DistinctBy(item => item.Id))
                 {
                     var measurements = Measurements.Get(provider.Id);
+                    var origin = ProbeAddress(provider.Id);
                     <tr>
                         <th scope="row">@provider.Name</th>
+                        <td>
+                            @if (origin is not null)
+                            {
+                                <code>@origin.AbsoluteUri</code>
+                                <button class="btn-tv sutil" type="button" data-nav disabled="@(checking is not null)"
+                                        @onclick="() => CheckAsync(provider.Id, origin)">Comprobar conexión</button>
+                                @if (Diagnostics.Latest(provider.Id) is { } check) { <div>@check.Result</div> }
+                            }
+                            else { <span>Consulta los dominios del catálogo</span> }
+                        </td>
                         <td>@(disabledProviders.Contains(provider.Id) ? "Desactivado" : "Activo")</td>
                         <td>@(provider.Supports("movie") ? "Sí" : "No")</td>
                         <td>@(provider.Supports("tv") ? "Sí" : "No")</td>
@@ -130,10 +144,10 @@ else
                                 <p>Documentadas: @string.Join(", ", verified)</p>
                             }
                         </details>
-                        @if (entry.Domain is not null && !entry.Disabled)
+                        @if (ProbeAddress(entry.Id) is { } origin && !entry.Disabled)
                         {
                             <button class="btn-tv sutil" type="button" data-nav disabled="@(checking is not null)"
-                                    @onclick="() => CheckAsync(entry)">@(checking == entry.Id ? "Comprobando…" : "Comprobar conexión")</button>
+                                    @onclick="() => CheckAsync(entry.Id, origin)">@(checking == entry.Id ? "Comprobando…" : "Comprobar conexión")</button>
                         }
                         @if (entry.Id == "vivarium")
                         {
@@ -212,6 +226,7 @@ else
             var installed = Sources.For("movie").Concat(Sources.For("tv")).DistinctBy(item => item.Id).ToArray();
             var enabled = ProviderPreferences.Order(installed, await Preferences.GetAsync(profile.Id), Remote).Select(item => item.Id).ToHashSet();
             disabledProviders = installed.Where(item => !enabled.Contains(item.Id)).Select(item => item.Id).ToHashSet();
+            hdfullHost = (await HDFull.GetAccountAsync())?.Host;
         }
         loaded = true;
     }
@@ -220,19 +235,37 @@ else
     private readonly CancellationTokenSource lifetime = new();
     private string streamingStatus = "";
     private string? checking;
+    private string? hdfullHost;
     private string category = "";
     private string language = "";
     private string activity = "";
     private string integration = "";
 
-    private async Task CheckAsync(StreamingProviderEntry entry)
+    private Uri? ProbeAddress(string id)
+    {
+        if (Sources.For("movie").Concat(Sources.For("tv")).OfType<DocumentedEmbedSource>()
+            .FirstOrDefault(provider => provider.Id == id) is { } embed) return embed.DiagnosticBase;
+        if (id == "hdfull")
+        {
+            if (Uri.CheckHostName(hdfullHost) == UriHostNameType.Dns) return new UriBuilder("https", hdfullHost!).Uri;
+            if (Uri.TryCreate(HDFullSettings.Value.BaseUrl, UriKind.Absolute, out var configured) &&
+                configured.Scheme == "https" && configured.IsDefaultPort && configured.UserInfo.Length == 0 &&
+                configured.HostNameType == UriHostNameType.Dns)
+                return new Uri(configured.GetLeftPart(UriPartial.Authority));
+            return HDFullDomainProvider.Today;
+        }
+        var host = id == KoddoSource.ProviderId ? "koddo.to" : Catalog.StreamingEntries.FirstOrDefault(item => item.Id == id)?.Domain;
+        return Uri.CheckHostName(host) == UriHostNameType.Dns ? new UriBuilder("https", host!).Uri : null;
+    }
+
+    private async Task CheckAsync(string id, Uri endpoint)
     {
         if (checking is not null)
             return;
-        checking = entry.Id;
+        checking = id;
         try
         {
-            await Diagnostics.CheckAsync(entry, lifetime.Token);
+            await Diagnostics.CheckAsync(id, endpoint, lifetime.Token);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
@@ -250,10 +283,10 @@ else
         try
         {
             var active = Sources.For("movie").Concat(Sources.For("tv")).Select(item => item.Id).ToHashSet();
-            var known = Catalog.StreamingEntries.Where(item => active.Contains(item.Id) && !disabledProviders.Contains(item.Id) &&
-                item.Domain is not null && !item.Disabled);
+            var known = active.Where(id => !disabledProviders.Contains(id))
+                .Select(id => (Id: id, Address: ProbeAddress(id))).Where(item => item.Address is not null);
             foreach (var batch in known.Chunk(5))
-                await Task.WhenAll(batch.Select(item => Diagnostics.CheckAsync(item, lifetime.Token)));
+                await Task.WhenAll(batch.Select(item => Diagnostics.CheckAsync(item.Id, item.Address!, lifetime.Token)));
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         finally { checking = null; }

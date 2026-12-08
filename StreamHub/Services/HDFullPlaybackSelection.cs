@@ -47,14 +47,15 @@ internal static class HDFullPlaybackSelection
     {
         var language = Normalize(version.Language);
         var subtitles = Normalize(version.Subtitles);
+        var castilian = language is "esp" or "es" or "es-es" or "espanol" or "castellano" or "audio espanol" or "audio castellano";
+        var latin = language is "lat" or "latino" or "audio latino" or "es-mx" or "es-419" or "espanol latino";
         return selected switch
         {
-            "latino" => language is "lat" or "latino" or "audio latino" or "es-mx" or "es-419" or "espanol latino",
+            "latino" => latin,
             "vose" => language is "espsub" or "vose" or "subtitulo espanol" ||
-                language is not ("esp" or "es" or "es-es" or "espanol" or "castellano" or "audio espanol" or
-                    "lat" or "latino" or "audio latino" or "es-mx" or "es-419" or "espanol latino") &&
+                !castilian && !latin &&
                 subtitles is "es" or "esp" or "es-es" or "espanol" or "castellano",
-            _ => language is "esp" or "es" or "es-es" or "espanol" or "castellano" or "audio espanol"
+            _ => castilian
         };
     }
 

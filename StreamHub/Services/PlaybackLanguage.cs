@@ -10,6 +10,13 @@ internal static class PlaybackLanguage
     internal static string Default(string? original) => IsSpanish(original) ? "es-ES" : "en-US";
     internal static bool IsPreference(string? value) => value is "es-ES" or "en-US" or "es-MX";
 
+    internal static bool HasVersionAudio(PlaybackSource source) =>
+        (source.SourceId == "hdfull" || source.Mode == PlaybackMode.Direct) &&
+        (IsPreference(source.LanguageCode) || !string.IsNullOrWhiteSpace(source.Audio) ||
+            source.SourceId == "hdfull" && !string.IsNullOrWhiteSpace(source.Subtitles));
+
+    internal static bool PreferVersionAudio(string? language) => language is "es-ES" or "es-MX";
+
     internal static string OriginalLabel(string? original) => original?.ToLowerInvariant() switch
     {
         "es" or "es-es" => "Español",

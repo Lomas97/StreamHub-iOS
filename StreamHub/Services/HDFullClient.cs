@@ -221,16 +221,24 @@ public sealed class HDFullClient(
             authenticated?.Origin?.Host != page.Host && !(await domains.GetDomainsAsync(ct)).Any(domain => domain.Host == page.Host))
             throw new HDFullException(HDFullFailure.InvalidSource, "El enlace no corresponde a una ficha de HDFull.");
 
+        Uri? alternate = null;
         if (season is not null || episode is not null)
         {
             if (season is null or < 0 || episode is null or < 1 ||
-                !page.AbsolutePath.StartsWith("/serie/", StringComparison.Ordinal) ||
-                page.AbsolutePath.Trim('/').Split('/').Length != 2)
+                !page.AbsolutePath.StartsWith("/serie/", StringComparison.Ordinal))
                 throw new HDFullException(HDFullFailure.InvalidSource, "La temporada o el episodio no es válido.");
 
-            // Ruta de episodios que utiliza HDFull, documentada en el canal de Alfa.
-            page = new Uri(page.GetLeftPart(UriPartial.Path).TrimEnd('/') +
-                FormattableString.Invariant($"/temporada-{season}/episodio-{episode:00}"));
+            if (page.AbsolutePath.Trim('/').Split('/').Length == 2)
+            {
+                var series = page.GetLeftPart(UriPartial.Path).TrimEnd('/');
+                page = new Uri(series + FormattableString.Invariant($"/temporada-{season}/episodio-{episode}"));
+                if (episode is < 10)
+                    alternate = new Uri(series + FormattableString.Invariant($"/temporada-{season}/episodio-{episode:00}"));
+            }
+            else if (!TryEpisodePath(page, out _, out var linkSeason, out var linkEpisode) ||
+                linkSeason != season || linkEpisode != episode)
+                throw new HDFullException(HDFullFailure.InvalidSource, "El enlace de HDFull apunta a otro episodio.");
+
             logger.LogInformation("HDFull episodio: {Host}{Path}; temporada={Season}; episodio={Episode}",
                 page.IdnHost, page.AbsolutePath, season, episode);
         }
@@ -241,8 +249,15 @@ public sealed class HDFullClient(
             if (active is not null)
                 await VerifyAuthenticatedAsync(session, token);
 
-            var response = await ReadAsync(session, page, "ficha de reproducción", token);
-            if (!IsCataloguePath(response.Url) || response.Url.AbsolutePath.TrimEnd('/') != page.AbsolutePath.TrimEnd('/'))
+            (Uri Url, string Html, string? MediaType, int Status) response;
+            try { response = await ReadAsync(session, page, "ficha de reproducción", token); }
+            catch (HDFullException ex) when (ex.Failure == HDFullFailure.NotFound && alternate is not null)
+            {
+                logger.LogInformation("HDFull episodio: la ruta publicada devolvió 404. Probando {Host}{Path}.",
+                    alternate.IdnHost, alternate.AbsolutePath);
+                response = await ReadAsync(session, alternate, "ficha de reproducción", token);
+            }
+            if (!SameCatalogueItem(page, response.Url))
                 throw new HDFullException(HDFullFailure.Parse, "HDFull redirigió la ficha a otro contenido.");
             var allowed = options.Value.EmbedProviders;
             var data = HDFullVersionData.Read(response.Html, response.MediaType);
@@ -283,9 +298,32 @@ public sealed class HDFullClient(
     {
         var path = page.AbsolutePath.Trim('/').Split('/');
         return path.Length == 2 && path[0] is "pelicula" or "serie" ||
-            path.Length == 4 && path[0] == "serie" &&
-            System.Text.RegularExpressions.Regex.IsMatch(path[2], @"^temporada-[0-9]+$") &&
-            System.Text.RegularExpressions.Regex.IsMatch(path[3], @"^episodio-[0-9]+$");
+            TryEpisodePath(page, out _, out _, out _);
+    }
+
+    private static bool SameCatalogueItem(Uri requested, Uri result)
+    {
+        if (!IsCataloguePath(result)) return false;
+        if (requested.AbsolutePath.TrimEnd('/') == result.AbsolutePath.TrimEnd('/')) return true;
+        return TryEpisodePath(requested, out var series, out var season, out var episode) &&
+            TryEpisodePath(result, out var otherSeries, out var otherSeason, out var otherEpisode) &&
+            series == otherSeries && season == otherSeason && episode == otherEpisode;
+    }
+
+    private static bool TryEpisodePath(Uri page, out string series, out int season, out int episode)
+    {
+        series = "";
+        season = episode = 0;
+        var path = page.AbsolutePath.Trim('/').Split('/');
+        if (path is not ["serie", var slug, var seasonPart, var episodePart] || slug.Length == 0 ||
+            !seasonPart.StartsWith("temporada-", StringComparison.Ordinal) ||
+            !episodePart.StartsWith("episodio-", StringComparison.Ordinal) ||
+            !int.TryParse(seasonPart.AsSpan("temporada-".Length), NumberStyles.None, CultureInfo.InvariantCulture, out season) ||
+            !int.TryParse(episodePart.AsSpan("episodio-".Length), NumberStyles.None, CultureInfo.InvariantCulture, out episode) ||
+            episode < 1)
+            return false;
+        series = slug;
+        return true;
     }
 
     private async Task<(Uri Page, string Csrf)> OpenSessionAsync(Session session, Uri domain, CancellationToken ct)

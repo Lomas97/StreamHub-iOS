@@ -57,17 +57,17 @@ public sealed class StreamingProviderDiagnostics(ILogger<StreamingProviderDiagno
         directive.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
             .FirstOrDefault()?.Equals("frame-ancestors", StringComparison.OrdinalIgnoreCase) == true;
 
-    public async Task CheckAsync(StreamingProviderEntry entry, CancellationToken ct)
+    public async Task CheckAsync(string id, Uri endpoint, CancellationToken ct)
     {
-        var host = entry.Domain;
-        if (string.IsNullOrEmpty(host) || Uri.CheckHostName(host) != UriHostNameType.Dns)
-            return;
+        if (endpoint.Scheme != Uri.UriSchemeHttps || !endpoint.IsDefaultPort || endpoint.UserInfo.Length != 0 ||
+            endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0 || endpoint.HostNameType != UriHostNameType.Dns) return;
+        var host = endpoint.IdnHost;
 
         string result;
         try
         {
             using var client = new HttpClient(CuevanaHttpTransport.CreateFor(host)) { Timeout = TimeSpan.FromSeconds(5) };
-            using var request = new HttpRequestMessage(HttpMethod.Head, new UriBuilder(Uri.UriSchemeHttps, host).Uri);
+            using var request = new HttpRequestMessage(HttpMethod.Head, endpoint);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             var target = response.Headers.Location;
             result = $"HTTP {(int)response.StatusCode}";
@@ -86,7 +86,7 @@ public sealed class StreamingProviderDiagnostics(ILogger<StreamingProviderDiagno
             result = "Tiempo de espera agotado";
         }
 
-        results[entry.Id] = new(DateTimeOffset.UtcNow, result);
-        logger.LogInformation("Disponibilidad {Provider} en {Host}: {Result}", entry.Id, host, result);
+        results[id] = new(DateTimeOffset.UtcNow, $"{host} · {result}");
+        logger.LogInformation("Disponibilidad {Provider} en {Host}: {Result}", id, host, result);
     }
 }

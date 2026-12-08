@@ -31,7 +31,7 @@
                 }
                 @foreach (var language in menuLanguages)
                 {
-                    var group = Order(options, language).Where(source => !HasUnknownEmbedAudio(source))
+                    var group = Order(options.Where(PlaybackLanguage.HasVersionAudio), language)
                         .OrderBy(source => StartupPriority(source.SourceId)).ToArray();
                     if (group.Length == 0)
                         continue;
@@ -43,14 +43,9 @@
                         }
                     </optgroup>
                 }
-                @if (options.Any(HasUnknownEmbedAudio))
+                @foreach (var source in options.Where(source => !PlaybackLanguage.HasVersionAudio(source)).DistinctBy(source => source.Url))
                 {
-                    <optgroup label="Versión original">
-                        @foreach (var source in options.Where(HasUnknownEmbedAudio))
-                        {
-                            <option value="@($"unknown:{options.IndexOf(source)}")" selected="@(current == source)">@SourceLabel(source)</option>
-                        }
-                    </optgroup>
+                    <option value="@($"unknown:{options.IndexOf(source)}")" selected="@(current == source)">@SourceLabel(source)</option>
                 }
             </select>
         </label>
@@ -404,7 +399,9 @@
                 if (request != pending || pending.IsCancellationRequested || current is not null ||
                     (ProviderPriority(id) == 2 && id != seriesPreferences?.ProviderId && !configuredProviderOrder.ContainsKey(id)))
                     continue;
-                if (Order(options, playbackLanguage).FirstOrDefault(option => option.SourceId == id &&
+                var candidates = options.Where(option => !PlaybackLanguage.PreferVersionAudio(playbackLanguage)
+                    || PlaybackLanguage.HasVersionAudio(option));
+                if (Order(candidates, playbackLanguage).FirstOrDefault(option => option.SourceId == id &&
                     !attempted.Contains(option.Url!) && (!IsStreamplay(option.Url!) ||
                     HDFullPlaybackSelection.Resolution(option.Quality) > 0)) is { } first)
                 {
@@ -782,8 +779,14 @@
 
     private void SelectNext(bool allowStreamplay)
     {
-        var remaining = Order(options, playbackLanguage).Where(option => !attempted.Contains(option.Url!))
-            .OrderBy(option => StartupPriority(option.SourceId))
+        var candidates = options.Where(option => !attempted.Contains(option.Url!));
+        var ranked = PlaybackLanguage.PreferVersionAudio(playbackLanguage)
+            ? Order(candidates.Where(PlaybackLanguage.HasVersionAudio), playbackLanguage)
+                .Concat(Order(candidates.Where(option => !PlaybackLanguage.HasVersionAudio(option)), playbackLanguage)).DistinctBy(option => option.Url)
+            : Order(candidates, playbackLanguage);
+        var remaining = ranked
+            .OrderByDescending(option => PlaybackLanguage.PreferVersionAudio(playbackLanguage) && PlaybackLanguage.HasVersionAudio(option))
+            .ThenBy(option => StartupPriority(option.SourceId))
             .ThenBy(option => option.HasDocumentedEmbed)
             .ThenByDescending(option => option.SourceId == DoramasflixSource.ProviderId)
             .ThenByDescending(option => HDFullPlaybackSelection.Resolution(option.Quality)).ToArray();
@@ -813,13 +816,13 @@
             !int.TryParse(parts[1], out var index) || index < 0 || index >= options.Count)
             return;
         var choice = options[index];
-        if (parts[0] == "unknown" && HasUnknownEmbedAudio(choice))
+        if (parts[0] == "unknown" && !PlaybackLanguage.HasVersionAudio(choice))
         {
             SelectSource(choice);
             return;
         }
         if (!menuLanguages.Contains(parts[0])) return;
-        if (!Order(options, parts[0]).Contains(choice))
+        if (!Order(options.Where(PlaybackLanguage.HasVersionAudio), parts[0]).Contains(choice))
             return;
         var changedLanguage = playbackLanguage != parts[0];
         playbackLanguage = parts[0];
@@ -866,12 +869,9 @@
     {
         var provider = option.SourceId is { } id ? Sources.Get(id).Name : "Fuente";
         var server = option.Provider == provider ? option.Url?.IdnHost : option.Provider ?? option.Url?.IdnHost;
-        return string.Join(" · ", new[] { provider, server, option.Quality, option.HasDocumentedEmbed ? "Sin verificar" : null }
+        return string.Join(" · ", new[] { provider, server, option.Quality }
             .Where(value => !string.IsNullOrWhiteSpace(value)));
     }
-
-    private static bool HasUnknownEmbedAudio(PlaybackSource source) =>
-        source.LanguageCode is null && DirectoryEmbedSource.HasUnknownAudio(source.SourceId);
 
     private static bool IsStreamplay(Uri url) => url.IdnHost is "streamplay.to" or "www.streamplay.to";
 
@@ -886,10 +886,11 @@
                 CuevanaLinkResolver.SupportsVerifiedUnsandboxedEmbed(source.Url!));
         var untagged = playable.Where(source => source.LanguageCode is null && source.SourceId is not (VidRiftSource.ProviderId or KoddoSource.ProviderId) &&
             !source.HasDocumentedEmbed).ToArray();
-        var ordered = HDFullPlaybackSelection.Alternatives(untagged.Select(source => new HDFullVersion(
+        static HDFullVersion Version(PlaybackSource source) => new(
             source.Mode == PlaybackMode.Direct ? HDFullVersionKind.Direct : HDFullVersionKind.Embed,
-            source.Url, source.Provider, source.Audio, source.Subtitles, source.Quality)), language);
-        return tagged.Concat(ordered.Select(version => untagged.First(source => source.Url == version.Url)))
+            source.Url, source.Provider, source.Audio, source.Subtitles, source.Quality);
+        var ordered = HDFullPlaybackSelection.Alternatives(untagged.Select(Version), language);
+        return tagged.Concat(ordered.Select(version => untagged.First(source => Version(source) == version)))
             .OrderBy(source => ProviderPriority(source.SourceId))
             .DistinctBy(source => source.Url).ToArray();
     }

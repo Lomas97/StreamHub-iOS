@@ -9,6 +9,8 @@ internal abstract class DocumentedEmbedSource(string id, string name, bool hasDo
     public string Name => name;
     public bool EnabledByDefault => enabledByDefault;
     public bool Supports(string mediaType) => mediaType is "movie" or "tv";
+    internal Uri DiagnosticBase => remote?.EmbedBaseFor(Id) ??
+        new Uri(EmbedUrl(1, null).GetLeftPart(UriPartial.Authority));
 
     public Task<IReadOnlyList<SourceMatch>> SearchAsync(SourceQuery query, CancellationToken ct)
     {
@@ -40,14 +42,16 @@ internal abstract class DocumentedEmbedSource(string id, string name, bool hasDo
     protected abstract Uri EmbedUrl(int id, SourceEpisode? episode);
 }
 
-internal sealed class RiveSource(RemoteConfiguration? remote = null) : DocumentedEmbedSource("rive", "Rive", remote: remote)
+internal sealed class RiveSource(RemoteConfiguration? remote = null)
+    : DocumentedEmbedSource("rive", "Rive", enabledByDefault: false, remote: remote)
 {
     protected override Uri EmbedUrl(int id, SourceEpisode? episode) => new(episode is null
         ? FormattableString.Invariant($"https://watch.rivestream.app/embed?type=movie&id={id}")
         : FormattableString.Invariant($"https://watch.rivestream.app/embed?type=tv&id={id}&season={episode.Season}&episode={episode.Number}"));
 }
 
-internal sealed class ChillflixSource(RemoteConfiguration? remote = null) : DocumentedEmbedSource("chillflix", "Chillflix", remote: remote)
+internal sealed class ChillflixSource(RemoteConfiguration? remote = null)
+    : DocumentedEmbedSource("chillflix", "Chillflix", enabledByDefault: false, remote: remote)
 {
     protected override Uri EmbedUrl(int id, SourceEpisode? episode) => new(episode is null
         ? FormattableString.Invariant($"https://www.chillflix.pw/embed/movie/{id}?autoplay=false&watchparty=false")

@@ -104,8 +104,18 @@ internal static class HDFullHtml
         var content = link.Groups["body"].Value;
         var visibleTitle = Text(content);
         var ownPoster = Tags(content, "img").FirstOrDefault();
-        var title = new[] { visibleTitle, attributes.GetValueOrDefault("title"), attributes.GetValueOrDefault("aria-label"),
-            ownPoster?.GetValueOrDefault("alt") }.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
+        var metadataTitles = new[] { attributes.GetValueOrDefault("title"), attributes.GetValueOrDefault("aria-label"),
+            ownPoster?.GetValueOrDefault("alt") };
+        var visibleName = YearSuffix.Replace(visibleTitle, "").TrimEnd();
+        var prefix = visibleName.EndsWith("...", StringComparison.Ordinal) ? visibleName[..^3].TrimEnd()
+            : visibleName.EndsWith('…') ? visibleName[..^1].TrimEnd() : "";
+        var completeTitle = prefix.Length == 0 ? null : metadataTitles
+            .Select(value => value?.Trim())
+            .FirstOrDefault(value => value is not null && value.Length > prefix.Length &&
+                value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && !value.EndsWith("...", StringComparison.Ordinal) &&
+                !value.EndsWith('…'));
+        var title = completeTitle ?? new[] { visibleTitle }.Concat(metadataTitles)
+            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
         if (title is null)
             return null;
 
