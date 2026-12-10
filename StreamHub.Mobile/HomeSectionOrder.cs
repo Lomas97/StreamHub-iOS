@@ -5,9 +5,11 @@ namespace StreamHub.Mobile;
 
 internal static class HomeSectionOrder
 {
-    private static readonly (string Id, bool Adjustable)[] Layout =
+    private static readonly string[] OpeningSections = ["week", "continue"];
+
+    private static readonly (string Id, bool Adjustable)[] Shelves =
     [
-        ("week", true), ("continue", true), ("watchlist", true), ("personal", true),
+        ("watchlist", true), ("personal", true),
         ("trending", false), ("top", true), ("newmovies", true), ("newtv", true)
     ];
 
@@ -27,10 +29,16 @@ internal static class HomeSectionOrder
 
     internal static IEnumerable<string> Visible(IEnumerable<JsonElement>? saved)
     {
-        var adjustable = Layout.Where(section => section.Adjustable).Select(section => section.Id).ToArray();
-        var ordered = new Queue<SyncHomeSection>(Read(saved).Where(section => adjustable.Contains(section.Id))
+        var sections = Read(saved);
+        foreach (var id in OpeningSections)
+        {
+            if (!sections.Any(section => section.Id == id && !section.Visible)) yield return id;
+        }
+
+        var adjustable = Shelves.Where(section => section.Adjustable).Select(section => section.Id).ToArray();
+        var ordered = new Queue<SyncHomeSection>(sections.Where(section => adjustable.Contains(section.Id))
             .Concat(adjustable.Select(id => new SyncHomeSection(id, true))).DistinctBy(section => section.Id));
-        foreach (var section in Layout)
+        foreach (var section in Shelves)
         {
             var current = section.Adjustable ? ordered.Dequeue() : new SyncHomeSection(section.Id, true);
             if (current.Visible) yield return current.Id;
