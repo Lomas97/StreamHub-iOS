@@ -14,7 +14,6 @@ namespace StreamHub.iOS;
 internal sealed class ProviderPlayer : IProviderPlayer
 {
     public string NativeActionTitle => "Abrir reproductor con AirPlay";
-    public bool AdvertisesEmbeddedCast => false;
     public bool CanOpenNative(PlaybackSource source) => AirPlaySource.CanPlay(source);
 
     public void SelectionFeedback()
@@ -192,8 +191,20 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             LineBreakMode = UILineBreakMode.TailTruncation };
         heading.SetContentCompressionResistancePriority((float)UILayoutPriority.DefaultLow, UILayoutConstraintAxis.Horizontal);
         var controls = new UIStackView(new UIView[] { close, heading }) { Distribution = UIStackViewDistribution.Fill, Spacing = 12 };
+        if (playback is not null)
+        {
+            var picker = new AVRoutePickerView(CoreGraphics.CGRect.Empty)
+            {
+                PrioritizesVideoDevices = true,
+                AccessibilityLabel = "AirPlay",
+                TintColor = UIColor.White
+            };
+            picker.WidthAnchor.ConstraintEqualTo(44).Active = true;
+            controls.AddArrangedSubview(picker);
+        }
         var check = UIButton.FromType(UIButtonType.System);
-        check.SetTitle("Copiar diagnóstico", UIControlState.Normal);
+        check.SetTitle("Diagnóstico", UIControlState.Normal);
+        check.AccessibilityLabel = "Copiar diagnóstico del reproductor";
         check.TouchUpInside += (_, _) => CopyDiagnostics();
         controls.AddArrangedSubview(check);
         if (url.IdnHost == "koddo.to")
