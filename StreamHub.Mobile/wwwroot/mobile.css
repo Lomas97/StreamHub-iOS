@@ -42,7 +42,9 @@ img { display: block; max-width: 100%; }
 [data-keyboard-open] .m-main { padding-bottom: 24px; }
 
 
-.m-hero { isolation: isolate; overflow: hidden; position: relative; display: flex; align-items: end; min-height: clamp(320px,59vh,620px); margin-top: -64px; }
+.m-hero { isolation: isolate; overflow: hidden; position: relative; display: flex; align-items: end; min-height: clamp(320px,59vh,620px); }
+/* The artwork can extend behind the app header only when nothing precedes it. */
+.m-main > .m-hero:first-child { margin-top: -64px; }
 .m-feature { min-height: clamp(370px,67vh,680px); }
 .m-hero-art { position: absolute; z-index: -1; inset: 0; background: radial-gradient(ellipse at 70% 36%,#36564b,var(--m-base) 75%); animation: m-art .32s ease both; }
 .m-hero-art img { width: 100%; height: 100%; object-fit: cover; object-position: center 33%; }
