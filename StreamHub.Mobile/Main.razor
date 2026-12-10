@@ -522,15 +522,20 @@ else
             </div>
         }
         <div class="m-player-line">
-            @if (source?.Mode == PlaybackMode.Embed)
+            @if (source?.Mode is PlaybackMode.Embed or PlaybackMode.DesktopPage)
             { <button class="m-circle" aria-label="Abrir reproductor" @onclick="OpenProviderAsync"><MobileIcon Name="play" /></button> }
             @if (source?.Mode == PlaybackMode.Direct)
             {
                 <label class="m-outline" hidden data-m-track>Audio <select class="m-input" data-m-audio></select></label>
                 <label class="m-outline" hidden data-m-track>Calidad <select class="m-input" data-m-quality></select></label>
+                @if (ProviderPlayer.CanOpenNative(source))
+                {
+                    <button class="m-circle" aria-label="@ProviderPlayer.NativeActionTitle" title="@ProviderPlayer.NativeActionTitle"
+                            @onclick="OpenNativeAsync"><MobileIcon Name="tv" /></button>
+                }
             }
             <button class="m-outline m-source-choice" @onclick='() => sheet = "sources"'>
-                <span>@(source?.Provider ?? "Reproductor")</span><MobileIcon Name="settings" />
+                <span>@(source is { } selected ? SourceName(selected) : "Reproductor")</span><MobileIcon Name="settings" />
             </button>
             @if (detailType == "tv")
             { <button class="m-circle" aria-label="Siguiente episodio" @onclick="NextEpisodeAsync"><MobileIcon Name="next" /></button> }

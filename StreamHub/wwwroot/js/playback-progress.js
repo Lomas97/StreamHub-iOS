@@ -16,6 +16,7 @@
             player.finished = false;
             player.duration = undefined;
             player.restored = new WeakSet();
+            player.vidukiSamples = new WeakMap();
         }
         return player;
     }
@@ -111,7 +112,143 @@
         if (document.hidden) flushVisiblePlayers();
     });
 
+    function reportExhausted(frame, provider) {
+        const player = stateFor(frame);
+        const selection = Number(frame.dataset.playerSelection);
+        if (player && Number.isSafeInteger(selection) && selection > 0)
+            void player.callback.invokeMethodAsync('ReportEmbedExhaustedAsync', player.session, selection, provider)
+                .catch(() => {});
+    }
+
+    const nativeChecks = new WeakMap();
+    document.addEventListener('play', event => {
+        const video = event.target;
+        if (!(video instanceof HTMLVideoElement) || !video.matches('.inline-playback-screen > video')) return;
+        const check = {};
+        nativeChecks.set(video, check);
+        let last = video.currentTime;
+        let unhealthy = 0;
+        const timer = setInterval(() => {
+            if (!video.isConnected || nativeChecks.get(video) !== check || video.paused || video.ended) {
+                clearInterval(timer);
+                return;
+            }
+            const advancing = video.currentTime - last >= .1;
+            last = video.currentTime;
+            const missingVideo = video.readyState >= 2 && video.videoWidth === 0;
+            const missingAudio = !video.muted && video.volume > 0 && advancing &&
+                typeof video.webkitAudioDecodedByteCount === 'number' && video.webkitAudioDecodedByteCount === 0;
+            unhealthy = !video.seeking && (!advancing || missingVideo || missingAudio) ? unhealthy + 1 : 0;
+            if (unhealthy < 10) return;
+            const player = stateFor(video);
+            const selection = Number(video.dataset.playerSelection);
+            if (player && selection > 0 && video.dataset.playerProvider)
+                void player.callback.invokeMethodAsync('ReportDirectExhaustedAsync',
+                    player.session, selection, video.dataset.playerProvider).catch(() => {});
+            clearInterval(timer);
+        }, 2000);
+    }, true);
+
     window.addEventListener('message', event => {
+        if (event.origin === 'https://www.viduki.net' &&
+            ['viduki:all-servers-failed', 'MEDIA_DATA'].includes(event.data?.type)) {
+            const frame = [...document.querySelectorAll('iframe[data-player-provider="viduki"]')]
+                .find(candidate => candidate.contentWindow === event.source && new URL(candidate.src).origin === event.origin);
+            const section = frame?.closest('[data-playback-session]');
+            if (!section) return;
+            const { playbackType: type, playbackTmdb: id, playbackSeason: season, playbackEpisode: episode } = section.dataset;
+            const path = type === 'tv' ? `/1/tv/${id}/${season}/${episode}` : `/1/movie/${id}`;
+            if (!['tv', 'movie'].includes(type) || new URL(frame.src).pathname !== path) return;
+
+            if (event.data.type === 'viduki:all-servers-failed') {
+                const media = event.data.media;
+                if (event.data.source === 'viduki-api-1' && event.data.status === 404 &&
+                    media?.type === type && String(media.tmdbid) === id &&
+                    (type !== 'tv' || (String(media.season) === season && String(media.episode) === episode)))
+                    reportExhausted(frame, 'viduki');
+                return;
+            }
+
+            const player = stateFor(frame);
+            if (!player) return;
+            const previous = player.vidukiSamples.get(frame);
+            const now = performance.now();
+            if (previous && now - previous.at < 250) return;
+            let history = event.data.data;
+            if (typeof history === 'string') {
+                if (history.length > 65536) return;
+                try { history = JSON.parse(history); } catch { return; }
+            }
+            const item = history?.[id];
+            if (item?.type !== type) return;
+            const progress = type === 'tv' ? item.episodes?.[`s${season}e${episode}`] : item.progress;
+            const time = progress?.watched;
+            const duration = progress?.duration;
+            if (!Number.isFinite(time) || !Number.isFinite(duration) ||
+                time <= 0 || duration <= 0 || time > duration + 2) return;
+            player.vidukiSamples.set(frame, { at: now, time });
+            if (!previous || Math.abs(time - previous.time) < .05) {
+                if (player.sample?.media === frame) player.sample = null;
+                return;
+            }
+            if (Math.abs(time - previous.time) > 5) player.sample = null;
+            // MEDIA_DATA contiene historial, sin una señal de fin o pausa de la reproducción.
+            report(frame, Math.min(time, duration), duration, false, false, true);
+            return;
+        }
+        if (event.origin === 'https://cinextream.cc') {
+            const frame = [...document.querySelectorAll('iframe[data-player-provider="cinextream"]')]
+                .find(candidate => candidate.contentWindow === event.source && new URL(candidate.src).origin === event.origin);
+            const section = frame?.closest('[data-playback-session]');
+            if (!section) return;
+            const { playbackType: type, playbackTmdb: id, playbackSeason: season, playbackEpisode: episode } = section.dataset;
+            const path = type === 'tv' ? `/api/embed/tv/${id}/${season}/${episode}` : `/api/embed/movie/${id}`;
+            if (!['movie', 'tv'].includes(type) || new URL(frame.src).pathname !== path) return;
+            let data = event.data;
+            if (typeof data === 'string') {
+                if (data.length > 1024) return;
+                try { data = JSON.parse(data); } catch { return; }
+            }
+            const player = stateFor(frame);
+            if (!player) return;
+            if (data?.event === 'player_error' && data.reason === 'all_servers_failed') {
+                reportExhausted(frame, 'cinextream');
+                return;
+            }
+            if (data?.event === 'time' && Number.isFinite(data.time) && Number.isFinite(data.duration) &&
+                data.time > 0 && data.duration > 0 && data.time <= data.duration + 2) {
+                const seek = player.sample?.media === frame && Math.abs(data.time - player.sample.time) > 10;
+                if (seek) player.sample = null;
+                player.duration = data.duration;
+                report(frame, Math.min(data.time, data.duration), data.duration, seek, false, true);
+            } else if (data?.event === 'complete' && player.sample?.media === frame &&
+                player.duration > 0 && player.sample.time >= player.duration - 5) {
+                report(frame, player.duration, player.duration, true, true, false);
+            }
+            return;
+        }
+        if (event.origin === 'https://player.vidzee.wtf' && event.data?.type === 'PLAYER_EVENT') {
+            const frame = [...document.querySelectorAll('iframe[data-player-provider="vidzee"]')]
+                .find(candidate => candidate.contentWindow === event.source &&
+                    new URL(candidate.src).origin === event.origin);
+            const section = frame?.closest('[data-playback-session]');
+            const data = event.data.data;
+            if (!section || !data || Number(section.dataset.playbackTmdb) !== data.tmdbId ||
+                section.dataset.playbackType !== data.mediaType ||
+                (data.mediaType === 'tv' && (Number(section.dataset.playbackSeason) !== data.season ||
+                    Number(section.dataset.playbackEpisode) !== data.episode))) return;
+            const { event: action, currentTime, duration } = data;
+            if (!Number.isFinite(currentTime) || !Number.isFinite(duration) ||
+                duration <= 0 || currentTime < 0 || currentTime > duration + 2 ||
+                !['play', 'timeupdate', 'pause', 'seeked', 'ended'].includes(action)) return;
+            const ended = action === 'ended';
+            if (ended && currentTime < duration - 5) return;
+            const player = stateFor(frame);
+            if (player && action === 'seeked') player.sample = null;
+            report(frame, Math.min(currentTime, duration), duration, action !== 'timeupdate', ended,
+                action === 'play' || action === 'timeupdate');
+            return;
+        }
         if (event.origin !== 'https://koddo.to' || !window.streamHubDesktopPopupGuard ||
             event.data?.kind !== 'streamhub-koddo-playback') return;
         const frame = [...document.querySelectorAll('iframe[name="streamhub-koddo"][data-player-frame]')]
@@ -137,6 +274,10 @@
             const video = section.querySelector('.inline-playback-screen > video');
             if (video) restore(video);
         },
-        syncVidRift
+        syncVidRift,
+        failEmbed(frame) {
+            if (frame?.isConnected && frame.dataset.playerProvider)
+                reportExhausted(frame, frame.dataset.playerProvider);
+        }
     };
 })();

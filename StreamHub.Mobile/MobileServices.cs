@@ -66,15 +66,20 @@ public static class MobileServices
             client.Timeout = TimeSpan.FromSeconds(12);
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .AddHttpMessageHandler<CatalogAuthorization>().RemoveAllLoggers();
-        services.AddHttpClient<KoddoSource>(client => client.Timeout = TimeSpan.FromSeconds(8))
+        services.AddHttpClient<KoddoSource>(client => client.Timeout = TimeSpan.FromSeconds(12))
             .ConfigurePrimaryHttpMessageHandler(() => CuevanaHttpTransport.CreateFor("koddo.to", useSecureDns: true))
             .RemoveAllLoggers();
         services.AddTransient<IMediaSourceProvider>(sp => sp.GetRequiredService<KoddoSource>());
         services.AddTransient<IMediaSourceProvider, VidRiftSource>();
         services.AddTransient<IMediaSourceProvider, RiveSource>();
         services.AddTransient<IMediaSourceProvider, ChillflixSource>();
+        services.AddTransient<IMediaSourceProvider, VivariumPageSource>();
+        services.AddHttpClient<CuevanaPageSource>(client => client.Timeout = TimeSpan.FromSeconds(8))
+            .ConfigurePrimaryHttpMessageHandler(() => CuevanaHttpTransport.CreateFor(NativePageAddresses.CuevanaHost, useSecureDns: true))
+            .RemoveAllLoggers();
+        services.AddTransient<IMediaSourceProvider>(sp => sp.GetRequiredService<CuevanaPageSource>());
         services.AddTransient<IMediaSourceProvider>(sp => new VidLinkEmbedSource(remote: sp.GetRequiredService<RemoteConfiguration>()));
-        foreach (var definition in DirectoryEmbedSource.All)
+        foreach (var definition in DirectoryEmbedSource.All.Concat([DirectoryEmbedSource.Viduki, DirectoryEmbedSource.FrameXTv]))
             services.AddTransient<IMediaSourceProvider>(sp => new DirectoryEmbedSource(definition, false, sp.GetRequiredService<RemoteConfiguration>()));
         services.AddTransient<MobileSources>();
         services.AddSingleton<SubDlClient>();
@@ -100,7 +105,7 @@ public static class MobileServices
     }
 }
 
-internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers, RemoteConfiguration remote)
+internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers, RemoteConfiguration remote, ITmdbClient tmdb)
 {
     public IEnumerable<IMediaSourceProvider> Optional => providers.Where(provider => !provider.EnabledByDefault);
 
@@ -115,18 +120,22 @@ internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers,
     {
         var order = (choices ?? []).Select((choice, index) => (choice, index)).DistinctBy(item => item.choice.Id)
             .ToDictionary(item => item.choice.Id);
-        var result = await Task.WhenAll(Enabled(extra, choices)
+        var enabled = Enabled(extra, choices)
             .Where(item => item.Supports(query.MediaType))
             .OrderBy(item => order.TryGetValue(item.Id, out var entry) ? entry.index : int.MaxValue)
             .ThenBy(item => remote.For(item.Id)?.Priority ?? int.MaxValue)
-            .Select(async item =>
+            .ToArray();
+        var localizedQuery = enabled.Any(provider => provider.SearchesByTitle)
+            ? CatalogPlaybackTitles.ResolveAsync(tmdb, query, ct) : Task.FromResult(query);
+        var result = await Task.WhenAll(enabled.Select(async item =>
             {
                 try
                 {
+                    var sourceQuery = item.SearchesByTitle ? await localizedQuery : query;
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     if (remote.For(item.Id) is { } policy)
                         deadline.CancelAfter(TimeSpan.FromSeconds(policy.TimeoutSeconds));
-                    var matches = await item.SearchAsync(query, deadline.Token);
+                    var matches = await item.SearchAsync(sourceQuery, deadline.Token);
                     foreach (var match in matches)
                     {
                         var sources = (await item.GetPlaybackAsync(match, episode, deadline.Token)).Options
@@ -137,7 +146,7 @@ internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers,
                     return (Sources: Array.Empty<PlaybackSource>(), Failure: (string?)null);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException or IOException)
+                catch (Exception ex) when (ex is HttpRequestException or CuevanaRequestException or OperationCanceledException or System.Text.Json.JsonException or IOException)
                 {
                     return (Sources: Array.Empty<PlaybackSource>(), Failure: item.Name);
                 }

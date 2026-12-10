@@ -54,8 +54,8 @@ internal sealed class ChillflixSource(RemoteConfiguration? remote = null)
     : DocumentedEmbedSource("chillflix", "Chillflix", enabledByDefault: false, remote: remote)
 {
     protected override Uri EmbedUrl(int id, SourceEpisode? episode) => new(episode is null
-        ? FormattableString.Invariant($"https://www.chillflix.pw/embed/movie/{id}?autoplay=false&watchparty=false")
-        : FormattableString.Invariant($"https://www.chillflix.pw/embed/tv/{id}/{episode.Season}/{episode.Number}?autoplay=false&watchparty=false"));
+        ? FormattableString.Invariant($"https://www.chillflix.pw/embed/movie/{id}?autoplay=false&watchparty=false&title=false")
+        : FormattableString.Invariant($"https://www.chillflix.pw/embed/tv/{id}/{episode.Season}/{episode.Number}?autoplay=false&watchparty=false&title=false"));
 }
 
 internal sealed class VidLinkEmbedSource(bool enabledByDefault = false, RemoteConfiguration? remote = null)
@@ -69,6 +69,12 @@ internal sealed class VidLinkEmbedSource(bool enabledByDefault = false, RemoteCo
 internal sealed class DirectoryEmbedSource(DirectoryEmbedDefinition definition, bool enabledByDefault, RemoteConfiguration? remote = null)
     : DocumentedEmbedSource(definition.Id, definition.Name, enabledByDefault: enabledByDefault, remote: remote)
 {
+    internal static DirectoryEmbedDefinition Viduki { get; } = new("viduki", "Viduki", "https://www.viduki.net/",
+        "https://www.viduki.net/1/movie/{0}", "https://www.viduki.net/1/tv/{0}/{1}/{2}");
+
+    internal static DirectoryEmbedDefinition FrameXTv { get; } = new("framextv", "FrameXTV", "https://framextv.cc/api",
+        "https://framextv.xyz/embed/{0}?autoplay=1&muted=1", "https://framextv.xyz/embed/{0}/{1}/{2}?autoplay=1&muted=1");
+
     internal static IReadOnlyList<DirectoryEmbedDefinition> All { get; } =
     [
         new("vidfast", "VidFast", "https://vidfast.vc/",
@@ -96,7 +102,9 @@ internal sealed class DirectoryEmbedSource(DirectoryEmbedDefinition definition, 
     ];
 
     internal static bool HasUnknownAudio(string? id) =>
-        id == "vidlink" || All.Any(provider => provider.Id == id);
+        id == "vidlink" || id == Viduki.Id || id == FrameXTv.Id || All.Any(provider => provider.Id == id);
+
+    internal static bool HasPlaybackEvidence(string? id) => id is "vidzee" or "cinextream";
 
     protected override Uri EmbedUrl(int id, SourceEpisode? episode) => new(episode is null
         ? string.Format(CultureInfo.InvariantCulture, definition.Movie, id)

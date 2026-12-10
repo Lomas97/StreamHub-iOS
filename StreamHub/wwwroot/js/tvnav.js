@@ -59,6 +59,7 @@
     });
 
     window.streamhub = {
+        hasInlineDesktopPlayer: () => window.streamHubInlineDesktopPlayer === true,
         isDesktopHost: () => !!window.chrome?.webview && (window.streamHubDesktopPopupGuard === true ||
             document.documentElement.hasAttribute("data-streamhub-desktop")),
         focusFirst: () => {

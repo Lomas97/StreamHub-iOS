@@ -120,7 +120,12 @@ public sealed partial class Main
         if (item.Type == "movie" && detail?.Id == item.Id) await PlayAsync();
     }
 
-    private static string SourceName(PlaybackSource option) => option.Provider ?? option.Url?.IdnHost ?? "Fuente directa";
+    private static string SourceName(PlaybackSource option) => option.SourceId switch
+    {
+        NativePageAddresses.VivariumId => "Vivarium",
+        NativePageAddresses.CuevanaId => "Cuevana (página)",
+        _ => option.Provider ?? option.Url?.IdnHost ?? "Fuente directa"
+    };
 
     private void CloseSheet() => sheet = null;
     private void OnDirectError() => notice = "No se pudo reproducir esta fuente. Elige otro servidor.";

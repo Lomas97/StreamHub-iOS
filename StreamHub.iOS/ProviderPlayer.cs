@@ -218,6 +218,9 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         if (url.IdnHost == "koddo.to")
             config.UserContentController.AddUserScript(new WKUserScript(new NSString(ProviderPresentation.Koddo),
                 WKUserScriptInjectionTime.AtDocumentEnd, true));
+        if (ProviderPagePresentation.For(url) is { } presentation)
+            config.UserContentController.AddUserScript(new WKUserScript(new NSString(presentation),
+                WKUserScriptInjectionTime.AtDocumentStart, true));
         browser = new WKWebView(CoreGraphics.CGRect.Empty, config) { BackgroundColor = UIColor.Black };
         windowPolicy = new ProviderWindowPolicy();
         browser.UIDelegate = windowPolicy;

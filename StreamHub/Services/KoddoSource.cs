@@ -9,6 +9,7 @@ internal sealed class KoddoSource(HttpClient http) : IMediaSourceProvider
     internal const string ProviderId = "koddo";
     public string Id => ProviderId;
     public string Name => "Koddo";
+    public bool SearchesByTitle => true;
     public bool Supports(string mediaType) => mediaType is "movie" or "tv";
 
     public async Task<IReadOnlyList<SourceMatch>> SearchAsync(SourceQuery query, CancellationToken ct)
@@ -20,25 +21,39 @@ internal sealed class KoddoSource(HttpClient http) : IMediaSourceProvider
         if (query is { MediaType: "tv", TmdbId: 214582 })
             return [new(query.Title, query.Year, "tv/4gupwsaf", [])];
 
-        var titles = new[] { query.Title, query.OriginalTitle }
-            .OfType<string>().Select(title => title.Trim()).Where(title => title.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var titles = query.SearchTitles();
         var normalizedTitles = titles.Select(Normalize).ToHashSet();
         var knownYear = int.TryParse(query.Year, NumberStyles.None, CultureInfo.InvariantCulture, out var year);
-        foreach (var title in titles)
+        var terms = titles.SelectMany(SearchTerms)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        var searches = terms.SelectMany(title => new[] { (Title: title, Locale: "es"), (Title: title, Locale: "en") });
+        var exact = new Dictionary<string, SearchItem>(StringComparer.Ordinal);
+        foreach (var (title, locale) in searches)
         {
-            var response = await http.GetFromJsonAsync<SearchResponse>(
-                $"https://koddo.to/v1/search/{Uri.EscapeDataString(title)}?lang=es", ct);
-            var matches = (response?.Results ?? []).Where(item => item is not null &&
-                    item.Kind == kind && IsTitleId(item.Id) && !string.IsNullOrWhiteSpace(item.Name) &&
-                    normalizedTitles.Contains(Normalize(item.Name)) && (!knownYear || item.Year == year))
-                .DistinctBy(item => item!.Id).Take(2).ToArray();
-            if (matches.Length == 1 && matches[0] is { } match)
-                return [new(match.Name!, match.Year?.ToString(CultureInfo.InvariantCulture),
-                    $"{query.MediaType}/{match.Id}", [])];
+            SearchResponse? response;
+            try
+            {
+                response = await http.GetFromJsonAsync<SearchResponse>(
+                    $"https://koddo.to/v1/search/{Uri.EscapeDataString(title)}?lang={locale}", ct);
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                continue;
+            }
+            var matches = (response?.Results ?? []).OfType<SearchItem>().Where(item => item.Kind == kind &&
+                    IsTitleId(item.Id) && !string.IsNullOrWhiteSpace(item.Name) && (!knownYear || item.Year == year) &&
+                    normalizedTitles.Contains(Normalize(item.Name!)))
+                .DistinctBy(item => item.Id).ToArray();
+            var withArtwork = matches.Where(item => MatchesArtwork(item, query)).Take(2).ToArray();
+            if (withArtwork.Length == 1) return [ToMatch(withArtwork[0])];
+            foreach (var match in matches) exact.TryAdd(match.Id!, match);
+            if (exact.Count == 1) return [ToMatch(exact.Values.Single())];
         }
 
         return [];
+
+        SourceMatch ToMatch(SearchItem item) => new(item.Name!, item.Year?.ToString(CultureInfo.InvariantCulture),
+            $"{query.MediaType}/{item.Id}", []);
     }
 
     public Task<SourcePlayback> GetPlaybackAsync(SourceMatch match, SourceEpisode? episode, CancellationToken ct)
@@ -68,6 +83,28 @@ internal sealed class KoddoSource(HttpClient http) : IMediaSourceProvider
     private static string Normalize(string value) => string.Concat(
         value.Normalize(NormalizationForm.FormD).Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant));
 
+    private static IEnumerable<string> SearchTerms(string title)
+    {
+        yield return title;
+        var folded = string.Concat(title.Normalize(NormalizationForm.FormD)
+            .Where(character => CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark))
+            .Normalize(NormalizationForm.FormC);
+        yield return folded;
+        yield return folded.Replace('-', ' ').Replace('–', ' ').Replace('—', ' ');
+        var separator = folded.IndexOf(':');
+        if (separator > 0) yield return folded[..separator].TrimEnd();
+    }
+
+    private static bool MatchesArtwork(SearchItem item, SourceQuery query) =>
+        SameTmdbImage(item.Poster, query.PosterPath) || SameTmdbImage(item.Backdrop, query.BackdropPath);
+
+    private static bool SameTmdbImage(string? value, string? tmdbPath) =>
+        !string.IsNullOrEmpty(tmdbPath) &&
+        Uri.TryCreate(value, UriKind.Absolute, out var url) && url.Scheme == "https" &&
+        url.IdnHost == "image.tmdb.org" && url.IsDefaultPort && url.UserInfo.Length == 0 &&
+        url.AbsolutePath.StartsWith("/t/p/", StringComparison.Ordinal) &&
+        url.AbsolutePath[(url.AbsolutePath.LastIndexOf('/') + 1)..] == tmdbPath.TrimStart('/');
+
     private sealed record SearchResponse(SearchItem?[]? Results);
-    private sealed record SearchItem(string? Id, string? Kind, string? Name, int? Year);
+    private sealed record SearchItem(string? Id, string? Kind, string? Name, int? Year, string? Poster, string? Backdrop);
 }

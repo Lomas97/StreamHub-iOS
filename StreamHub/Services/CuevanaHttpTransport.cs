@@ -14,7 +14,7 @@ internal static class CuevanaHttpTransport
     {
         AllowAutoRedirect = false,
         UseCookies = false
-    }) { Timeout = TimeSpan.FromSeconds(4) };
+    }) { Timeout = Timeout.InfiniteTimeSpan };
 
     internal static HttpMessageHandler Create() => CreateFor(Host, useSecureDns: true);
 
@@ -63,16 +63,46 @@ internal static class CuevanaHttpTransport
         }
     }
 
-    internal static async Task<IPAddress[]> ResolveSecureAsync(string host, CancellationToken ct)
+    internal static Task<IPAddress[]> ResolveSecureAsync(string host, CancellationToken ct)
     {
-        if (host is not (Host or "koddo.to")) return [];
-        var responses = await Task.WhenAll(QuerySecureDnsAsync(host, 1, ct), QuerySecureDnsAsync(host, 28, ct));
-        return responses.SelectMany(result => result).Where(IsPublic).Distinct().ToArray();
+        return host is Host or "koddo.to" or NativePageAddresses.CuevanaHost
+            ? ReadPublicDnsFamiliesAsync(type => QuerySecureDnsAsync(host, type, ct), ct)
+            : Task.FromResult(Array.Empty<IPAddress>());
+    }
+
+    internal static async Task<IPAddress?> ResolveBrowserAddressAsync(string host, CancellationToken ct)
+    {
+        if (host is not ("koddo.to" or NativePageAddresses.CuevanaHost)) return null;
+        var addresses = await QuerySecureDnsAsync(host, 1, ct);
+        return addresses.FirstOrDefault(IsPublic);
+    }
+
+    internal static async Task<IPAddress[]> ReadPublicDnsFamiliesAsync(Func<ushort, Task<IPAddress[]>> query, CancellationToken ct)
+    {
+        async Task<(IPAddress[] Addresses, Exception? Failure)> TryQueryAsync(ushort type)
+        {
+            try { return (await query(type), null); }
+            catch (Exception ex) when (!ct.IsCancellationRequested &&
+                ex is HttpRequestException or OperationCanceledException or InvalidDataException)
+            {
+                return ([], ex);
+            }
+        }
+
+        var responses = await Task.WhenAll(TryQueryAsync(1), TryQueryAsync(28));
+        ct.ThrowIfCancellationRequested();
+        var addresses = responses.SelectMany(answer => answer.Addresses).Where(IsPublic).Distinct().ToArray();
+        if (addresses.Length == 0 && responses.Select(answer => answer.Failure).OfType<Exception>().FirstOrDefault() is { } failure)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+        return addresses;
     }
 
     private static async Task<IPAddress[]> QuerySecureDnsAsync(string host, ushort type, CancellationToken ct)
     {
         // Consulta DNS en formato binario (RFC 8484).
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // El resolutor configurado ha tardado más de cuatro segundos en devolver respuestas válidas para Koddo.
+        deadline.CancelAfter(TimeSpan.FromSeconds(host == "koddo.to" ? 7 : 4));
         List<byte> question = [0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
         foreach (var label in host.Split('.'))
         {
@@ -85,12 +115,12 @@ internal static class CuevanaHttpTransport
         request.Headers.Accept.ParseAdd("application/dns-message");
         request.Content = new ByteArrayContent(query);
         request.Content.Headers.ContentType = new("application/dns-message");
-        using var response = await SecureDns.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var response = await SecureDns.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentType?.MediaType != "application/dns-message")
             throw new InvalidDataException("El DNS seguro devolvió un tipo de contenido inesperado.");
-        await response.Content.LoadIntoBufferAsync(65535, ct);
-        return ReadDnsAnswers(await response.Content.ReadAsByteArrayAsync(ct), query, type);
+        await response.Content.LoadIntoBufferAsync(65535, deadline.Token);
+        return ReadDnsAnswers(await response.Content.ReadAsByteArrayAsync(deadline.Token), query, type);
     }
 
     internal static IPAddress[] ReadDnsAnswers(byte[] message, byte[] query, ushort type)

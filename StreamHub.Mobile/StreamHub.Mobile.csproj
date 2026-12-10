@@ -24,6 +24,8 @@
     <Compile Include="../StreamHub/Services/AirPlaySource.cs" Link="Shared/AirPlaySource.cs" />
     <Compile Include="../StreamHub/Services/CastMediaSource.cs" Link="Shared/CastMediaSource.cs" />
     <Compile Include="../StreamHub/Services/LanPairingCode.cs" Link="Shared/LanPairingCode.cs" />
+    <Compile Include="../StreamHub/Models/HDFullModels.cs" Link="Shared/HDFullModels.cs" />
+    <Compile Include="../StreamHub/Services/CatalogPlaybackTitles.cs;../StreamHub/Services/NativePageAddresses.cs;../StreamHub/Services/NativePageSources.cs;../StreamHub/Services/ProviderPagePresentation.cs;../StreamHub/Services/CuevanaPageMetadata.cs;../StreamHub/Services/HDFullHtml.cs;../StreamHub/Services/HDFullChallenge.cs;../StreamHub/Services/HDFullDomainProvider.cs;../StreamHub/Services/HDFullOptions.cs;../StreamHub/Services/IHDFullDomainProvider.cs" Link="Shared/%(Filename)%(Extension)" />
     <Compile Include="../StreamHub/Services/LibrarySyncTransport.cs" Link="Shared/LibrarySyncTransport.cs" />
     <Compile Include="../StreamHub/Services/PlaybackSegment.cs;../StreamHub/Services/IntroDbClient.cs" Link="Shared/%(Filename)%(Extension)" />
     <Compile Include="../StreamHub/Services/ITmdbClient.cs;../StreamHub/Services/TmdbClient.cs;../StreamHub/Services/TmdbOptions.cs;../StreamHub/Services/TmdbRequests.cs;../StreamHub/Services/MediaSourceContracts.cs;../StreamHub/Services/StreamResolver.cs;../StreamHub/Services/KoddoSource.cs;../StreamHub/Services/VidRiftSource.cs;../StreamHub/Services/DocumentedEmbedSources.cs;../StreamHub/Services/SubDlClient.cs;../StreamHub/Services/OpenSubtitlesClient.cs;../StreamHub/Services/CuevanaHttpTransport.cs" Link="Shared/%(Filename)%(Extension)" />

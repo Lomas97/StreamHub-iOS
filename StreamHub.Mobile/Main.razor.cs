@@ -549,7 +549,8 @@ public sealed partial class Main
 
     private SourceQuery PlaybackQuery() => new(detail!.DisplayTitle, detail.OriginalTitle ?? detail.OriginalName,
         detail.DisplayDate?.Split('-')[0], detailType, preferredAudio, detail.OriginalLanguage,
-        detail.Id, detail.ImdbId ?? detail.ExternalIds?.ImdbId);
+        detail.Id, detail.ImdbId ?? detail.ExternalIds?.ImdbId, CatalogLanguage: State.Profile.Language,
+        PosterPath: detail.PosterPath, BackdropPath: detail.BackdropPath);
 
     private async Task PlayAsync()
     {
@@ -610,10 +611,10 @@ public sealed partial class Main
 
     private async Task OpenProviderAsync()
     {
-        if (source is not { Mode: PlaybackMode.Embed, Url: { } url } embed) return;
+        if (source is not { Mode: PlaybackMode.Embed or PlaybackMode.DesktopPage, Url: { } url } embed) return;
         var current = session;
         var resume = CurrentPosition is { Percent: < 100, Seconds: > 0 } previous ? previous.Seconds : 0;
-        try { await ProviderPlayer.OpenAsync(url, embed.Provider ?? "Reproductor", new(resume, (seconds, duration, ended) =>
+        try { await ProviderPlayer.OpenAsync(url, SourceName(embed), new(resume, (seconds, duration, ended) =>
             InvokeAsync(async () =>
             {
                 await SavePlaybackProgressAsync(current, seconds * 100 / duration, ended, seconds, duration, 0);
