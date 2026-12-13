@@ -1,0 +1,71 @@
+@inject IHDFullClient Client
+@inject PhoneHDFullStore Store
+@inject LocalState State
+
+@if (account is not null)
+{
+    <p>@account.Username</p>
+    <div class="m-actions">
+        <button class="m-primary" disabled="@busy" @onclick="Check">Comprobar sesión</button>
+        <button class="m-outline" disabled="@busy" @onclick="Logout">Desvincular</button>
+    </div>
+}
+@if (account?.ProtectedCookies is null || renew)
+{
+    <label class="m-form-field">Usuario de HDFull<input class="m-input" autocomplete="off" @bind="username" /></label>
+    <label class="m-form-field">Contraseña<input type="password" class="m-input" autocomplete="off" @bind="password" /></label>
+    <button class="m-primary" disabled="@busy" @onclick="Login">Vincular HDFull</button>
+    <p>Solo se guarda la sesión en este dispositivo para tu perfil.</p>
+}
+<p role="status">@(busy ? "Consultando HDFull..." : message)</p>
+
+@code {
+    private StreamHub.Data.HDFullAccount? account;
+    private string username = "", password = "", message = "";
+    private bool busy, renew;
+    private int profile;
+
+    protected override Task OnInitializedAsync()
+    {
+        profile = State.Profile.Id;
+        return Run(() => Task.CompletedTask);
+    }
+
+    private Task Login() => Run(async () =>
+    {
+        await Client.SignInAsync(username, password);
+        renew = false;
+        message = "Sesión verificada.";
+    });
+    private Task Logout() => Run(async () =>
+    {
+        await Client.SignOutAsync();
+        username = "";
+        message = "Cuenta desvinculada.";
+    });
+    private Task Check() => Run(async () =>
+    {
+        var result = await Client.GetAccountAsync();
+        renew = result?.Connected != true;
+        message = renew ? result?.Message ?? "Vuelve a iniciar sesión." : "Sesión verificada.";
+    });
+
+    private async Task Run(Func<Task> action)
+    {
+        if (busy || profile != State.Profile.Id) return;
+        busy = true;
+        try
+        {
+            try { await action(); }
+            finally
+            {
+                account = await Store.ReadAsync(profile, default);
+                username = account?.Username ?? username;
+            }
+        }
+        catch (HDFullException ex) { message = ex.Message; renew = true; }
+        catch (OperationCanceledException) { message = "Tiempo de espera agotado."; }
+        catch (Exception ex) { message = $"Error al gestionar la cuenta ({ex.GetType().Name})."; }
+        finally { busy = false; password = ""; }
+    }
+}

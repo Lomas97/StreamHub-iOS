@@ -83,6 +83,9 @@ internal static class HDFullPlaybackParser
     }
 
     internal static bool IsAllowedEmbed(Uri url, IReadOnlyDictionary<string, string> providers) =>
+        HDFullDomainProvider.IsHttps(url) &&
+        (url.IdnHost != "powwideo.org" || EmbedDiagnostics.IsPowvideoEmbed(url)) &&
+        (url.IdnHost != "hqq.tv" || NativePageAddresses.IsHDFullPlayer(url)) &&
         providers.Any(provider => provider.Key.Equals(url.IdnHost, StringComparison.OrdinalIgnoreCase) &&
             provider.Value.StartsWith('/') && provider.Value.Length > 1 &&
             url.AbsolutePath.StartsWith(provider.Value, StringComparison.Ordinal));

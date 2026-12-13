@@ -667,6 +667,10 @@ else
             <button class="m-primary" @onclick="SaveKeysAsync">Guardar claves</button>
         </details>
         <details class="m-setting">
+            <summary>HDFull TV <MobileIcon Name="tv" /></summary>
+            <PhoneHDFullSettings @key="State.Profile.Id" />
+        </details>
+        <details class="m-setting">
             <summary>Proveedores <MobileIcon Name="tv" /></summary>
             <label class="m-form-field">Proveedor principal
                 <select class="m-input" value="@(PreferredProvider ?? string.Empty)" @onchange="ChangePreferredProviderAsync">

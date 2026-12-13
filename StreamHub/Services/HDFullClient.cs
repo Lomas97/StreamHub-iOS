@@ -487,7 +487,14 @@ public sealed class HDFullClient(
         catch (HttpRequestException ex)
         {
             LogFailure(ex, domain, session, ex.HttpRequestError.ToString());
-            throw new HDFullException(HDFullFailure.Connection, $"No se pudo establecer la conexión con {domain.Host}.", ex);
+            var detail = ex.InnerException switch
+            {
+                CuevanaHttpTransport.PublicOriginException dns => dns.Message,
+                System.Net.Sockets.SocketException socket => $"Red de Windows ({socket.SocketErrorCode}).",
+                _ when ex.HttpRequestError == HttpRequestError.SecureConnectionError => "Falló la conexión segura TLS.",
+                _ => ex.HttpRequestError.ToString()
+            };
+            throw new HDFullException(HDFullFailure.Connection, $"HDFull · {domain.Host} · {session.Stage}. {detail}", ex);
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
@@ -636,8 +643,11 @@ public sealed class HDFullClient(
         public Session(Uri? origin, Func<CookieContainer, HttpMessageHandler>? transport)
         {
             Origin = origin;
-            Client = new HttpClient(transport?.Invoke(Cookies) ?? new HttpClientHandler
+            Client = new HttpClient(transport?.Invoke(Cookies) ?? new SocketsHttpHandler
             {
+                ConnectCallback = (context, token) => CuevanaHttpTransport.ConnectAsync(
+                    context.DnsEndPoint.Host, context, true, token),
+                UseProxy = false,
                 CookieContainer = Cookies,
                 UseCookies = true,
                 AllowAutoRedirect = false,

@@ -11,9 +11,9 @@ internal static class PlaybackLanguage
     internal static bool IsPreference(string? value) => value is "es-ES" or "en-US" or "es-MX";
 
     internal static bool HasVersionAudio(PlaybackSource source) =>
+        source.FromCuevana ? IsPreference(source.LanguageCode) :
         (source.SourceId == "hdfull" || source.Mode == PlaybackMode.Direct) &&
-        (IsPreference(source.LanguageCode) || !string.IsNullOrWhiteSpace(source.Audio) ||
-            source.SourceId == "hdfull" && !string.IsNullOrWhiteSpace(source.Subtitles));
+        (IsPreference(source.LanguageCode) || HDFullPlaybackSelection.Classify(source.Audio, source.Subtitles) is not null);
 
     internal static bool PreferVersionAudio(string? language) => language is "es-ES" or "es-MX";
 

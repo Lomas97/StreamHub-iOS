@@ -6,6 +6,19 @@ namespace StreamHub.Services;
 
 internal static class NativePageAddresses
 {
+    internal static bool IsHDFullPlayer(Uri uri) =>
+        uri is { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0, Fragment.Length: 0 } &&
+        (uri.IdnHost switch
+        {
+            "hqq.tv" => uri.AbsolutePath == "/player/embed_player.php" &&
+                Regex.IsMatch(uri.Query, @"\A\?vid=[A-Za-z0-9_-]{1,256}&autoplay=no\z"),
+            "vidmoly.biz" or "powwideo.org" or "powvideo.org" or "streamplay.to" =>
+                uri.Query.Length == 0 && Regex.IsMatch(uri.AbsolutePath, @"\A/embed-[A-Za-z0-9_-]{1,275}\.html\z"),
+            "mixdrop.bz" or "streamtape.com" =>
+                uri.Query.Length == 0 && Regex.IsMatch(uri.AbsolutePath, @"\A/e/[A-Za-z0-9_-]{1,256}\z"),
+            _ => false
+        });
+
     internal const string VivariumId = "vivarium-pagina";
     internal const string CuevanaId = "cuevana-pagina";
     internal const string CuevanaHost = "cuevana3n.pro";

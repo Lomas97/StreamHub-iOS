@@ -115,7 +115,7 @@ internal sealed class CuevanaPageSource(HttpClient client) : IMediaSourceProvide
 
     private async Task<string> ReadAsync(Uri url, CancellationToken ct)
     {
-        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var response = await RequestAsync(url, ct);
         if (!response.IsSuccessStatusCode)
             throw new CuevanaRequestException($"Cuevana ({url.IdnHost}) devolvió HTTP {(int)response.StatusCode} al leer la ficha.", response.StatusCode);
         await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, ct);
@@ -123,6 +123,17 @@ internal sealed class CuevanaPageSource(HttpClient client) : IMediaSourceProvide
         if (HDFullChallenge.HasMarkup(html))
             throw new CuevanaRequestException($"Cuevana ({url.IdnHost}) exige verificación del navegador.", response.StatusCode);
         return html;
+    }
+
+    private async Task<HttpResponseMessage> RequestAsync(Uri url, CancellationToken ct)
+    {
+        try { return await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct); }
+        catch (HttpRequestException ex)
+        {
+            var reason = ex.InnerException is CuevanaHttpTransport.PublicOriginException dns
+                ? dns.Message : ex.HttpRequestError.ToString();
+            throw new CuevanaRequestException($"Cuevana · {url.IdnHost} · {reason}");
+        }
     }
 
     private static IEnumerable<Uri> Links(string html) => HDFullHtml.Tags(HDFullHtml.VisibleMarkup(html), "a")

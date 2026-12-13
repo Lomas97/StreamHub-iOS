@@ -112,9 +112,39 @@ public class TmdbClient(HttpClient http, IMemoryCache cache, IOptions<TmdbOption
     {
         if (string.IsNullOrWhiteSpace(query)) return TmdbPage<MediaSummary>.Empty;
         var q = query.Trim();
-        var r = await CachedAsync($"search:{q.ToLowerInvariant()}:{language}:{page}", ListTtl,
-            c => GetAsync<TmdbPage<MediaSummary>>($"search/multi?query={Uri.EscapeDataString(q)}&language={language}&page={page}", c), ct);
-        return r ?? TmdbPage<MediaSummary>.Empty;
+        async Task<TmdbPage<MediaSummary>> Lookup(string term, int number) =>
+            await CachedAsync($"search:{term.ToLowerInvariant()}:{language}:{number}", ListTtl,
+                c => GetAsync<TmdbPage<MediaSummary>>($"search/multi?query={Uri.EscapeDataString(term)}&language={language}&page={number}", c), ct)
+                ?? TmdbPage<MediaSummary>.Empty;
+
+        var first = await Lookup(q, 1);
+        if (first.Results.Count > 0) return page == 1 ? first : await Lookup(q, page);
+        // Only retry empty searches. Prefer transpositions near the end of longer words.
+        foreach (var candidate in SpellingVariants(q).Take(5))
+        {
+            ct.ThrowIfCancellationRequested();
+            var corrected = await Lookup(candidate, 1);
+            if (corrected.Results.Count > 0) return page == 1 ? corrected : await Lookup(candidate, page);
+        }
+        return first;
+    }
+
+    internal static IEnumerable<string> SpellingVariants(string query)
+    {
+        if (query.Length is < 4 or > 100) yield break;
+        var words = System.Text.RegularExpressions.Regex.Matches(query, @"\p{L}{4,}")
+            .OrderByDescending(word => word.Length).ToArray();
+        for (var offset = 2; words.Length > 0 && offset <= words[0].Length; offset++)
+        {
+            foreach (var word in words.Where(w => w.Length >= offset))
+            {
+                var i = word.Index + word.Length - offset;
+                if (query[i] == query[i + 1]) continue;
+                var chars = query.ToCharArray();
+                (chars[i], chars[i + 1]) = (chars[i + 1], chars[i]);
+                yield return new string(chars);
+            }
+        }
     }
 
     public async Task<IReadOnlyList<Video>> GetVideosAsync(string mediaType, int id, string language, CancellationToken ct = default)

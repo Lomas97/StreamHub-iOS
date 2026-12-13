@@ -53,12 +53,13 @@
     document.addEventListener('focusin', e => {
         if (hybrid) return;
         const el = e.target;
-        if (el.matches && el.matches(sel) && !el.closest('[data-carousel-track], [data-big-picture] .topbar')) {
+        if (el.matches && el.matches(sel) && !el.closest('[data-carousel-track], .header-search, [data-big-picture] .topbar')) {
             el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
         }
     });
 
     window.streamhub = {
+        hasHDFullViewer: () => window.streamHubHDFullViewer === true,
         hasInlineDesktopPlayer: () => window.streamHubInlineDesktopPlayer === true,
         isDesktopHost: () => !!window.chrome?.webview && (window.streamHubDesktopPopupGuard === true ||
             document.documentElement.hasAttribute("data-streamhub-desktop")),
@@ -86,6 +87,60 @@ document.addEventListener('keydown', event => {
     const search = document.querySelector('.header-search input');
     if (!search) return;
     event.preventDefault();
-    search.focus();
+    search.focus({ preventScroll: true });
     search.select();
+});
+
+// WebView2CompositionControl may reject OS drag/drop. Keep this gesture inside the document.
+document.addEventListener('pointerdown', event => {
+    const row = event.target.closest?.('[data-provider-order] > .provider-order');
+    if (!row || event.button !== 0 || !event.isPrimary ||
+        event.target.closest('button,input,label,a') ||
+        (event.pointerType === 'touch' && !event.target.closest('.provider-grip'))) return;
+    event.preventDefault();
+    const list = row.parentElement;
+    const field = list.previousElementSibling;
+    if (!field?.matches('[data-order-change]')) return;
+    const id = event.pointerId;
+    list.setPointerCapture(id);
+    let y = event.clientY, target, tick;
+    const select = () => {
+        const rows = [...list.children];
+        const next = rows.find(item => item.getBoundingClientRect().bottom >= y) ?? rows.at(-1);
+        if (next === target) return;
+        target?.classList.remove('drop-target');
+        target = next;
+        target?.classList.add('drop-target');
+    };
+    const scroll = () => {
+        if (!list.isConnected || !list.hasPointerCapture(id)) return finish();
+        const top = Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0);
+        const speed = y < top + 44 ? -15 : y > innerHeight - 55 ? 15 : 0;
+        if (speed) { window.scrollBy(0, speed); select(); }
+        tick = requestAnimationFrame(scroll);
+    };
+    const listeners = new AbortController();
+    const options = {signal: listeners.signal};
+    function finish(e) {
+        if (e?.pointerId != null && e.pointerId !== id) return;
+        listeners.abort();
+        cancelAnimationFrame(tick);
+        row.classList.remove('dragging');
+        target?.classList.remove('drop-target');
+        if (list.hasPointerCapture(id)) list.releasePointerCapture(id);
+        if (e?.type !== 'pointerup' || !target || target === row) return;
+        field.value = row.dataset.providerId + ':' + target.dataset.providerId;
+        field.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    list.addEventListener('pointermove', e => {
+        if (e.pointerId !== id) return;
+        y = e.clientY;
+        if (!tick && Math.abs(y - event.clientY) < 4) return;
+        row.classList.add('dragging');
+        select();
+        if (!tick) tick = requestAnimationFrame(scroll);
+    }, options);
+    for (const type of ['pointerup','pointercancel','lostpointercapture']) list.addEventListener(type, finish, options);
+    window.addEventListener('blur', finish, options);
+    window.addEventListener('keydown', e => { if (e.key === 'Escape') finish(); }, options);
 });

@@ -70,10 +70,19 @@ public static class MobileServices
             .ConfigurePrimaryHttpMessageHandler(() => CuevanaHttpTransport.CreateFor("koddo.to", useSecureDns: true))
             .RemoveAllLoggers();
         services.AddTransient<IMediaSourceProvider>(sp => sp.GetRequiredService<KoddoSource>());
+        services.AddSingleton(Options.Create(new HDFullOptions()));
+        services.AddHttpClient("HDFullDomains", c => c.Timeout = TimeSpan.FromSeconds(12)).RemoveAllLoggers();
+        services.AddSingleton<IHDFullDomainProvider, HDFullDomainProvider>();
+        services.AddSingleton<PhoneProfile>();
+        services.AddSingleton<PhoneHDFullStore>();
+        services.AddSingleton<IHDFullClient, HDFullClient>();
+        services.AddTransient<IMediaSourceProvider, HDFullMediaSource>();
         services.AddTransient<IMediaSourceProvider, VidRiftSource>();
         services.AddTransient<IMediaSourceProvider, RiveSource>();
         services.AddTransient<IMediaSourceProvider, ChillflixSource>();
         services.AddTransient<IMediaSourceProvider, VivariumPageSource>();
+        foreach (var definition in DocumentedPlayerRoutes.WatchPages)
+            services.AddTransient<IMediaSourceProvider>(_ => new WatchPageSource(definition));
         services.AddHttpClient<CuevanaPageSource>(client => client.Timeout = TimeSpan.FromSeconds(8))
             .ConfigurePrimaryHttpMessageHandler(() => CuevanaHttpTransport.CreateFor(NativePageAddresses.CuevanaHost, useSecureDns: true))
             .RemoveAllLoggers();
@@ -105,7 +114,7 @@ public static class MobileServices
     }
 }
 
-internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers, RemoteConfiguration remote, ITmdbClient tmdb)
+internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers, RemoteConfiguration remote, ITmdbClient tmdb, LocalState state, PhoneHDFullStore accounts)
 {
     public IEnumerable<IMediaSourceProvider> Optional => providers.Where(provider => !provider.EnabledByDefault);
 
@@ -131,8 +140,11 @@ internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers,
             {
                 try
                 {
+                    if (item.Id == "hdfull" && (await accounts.ReadAsync(state.Profile.Id, ct))?.ProtectedCookies is null)
+                        return (Sources: Array.Empty<PlaybackSource>(), Failure: (string?)null);
                     var sourceQuery = item.SearchesByTitle ? await localizedQuery : query;
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    if (item.Id == "hdfull") deadline.CancelAfter(TimeSpan.FromSeconds(20));
                     if (remote.For(item.Id) is { } policy)
                         deadline.CancelAfter(TimeSpan.FromSeconds(policy.TimeoutSeconds));
                     var matches = await item.SearchAsync(sourceQuery, deadline.Token);
@@ -140,13 +152,21 @@ internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers,
                     {
                         var sources = (await item.GetPlaybackAsync(match, episode, deadline.Token)).Options
                             .Where(source => source.Mode != PlaybackMode.Unavailable &&
-                                source.Url is { IsAbsoluteUri: true, Scheme: "https", UserInfo.Length: 0 }).ToArray();
+                                source.Url is { IsAbsoluteUri: true, Scheme: "https", UserInfo.Length: 0 })
+                            .Select(source => item.Id != "hdfull" ? source : source with
+                            {
+                                SourceId = item.Id,
+                                LanguageCode = HDFullPlaybackSelection.Classify(source.Audio, source.Subtitles) switch
+                                {
+                                    "castellano" => "es-ES", "latino" => "es-MX", "vose" => "en-US", _ => null
+                                }
+                            }).ToArray();
                         if (sources.Length > 0) return (Sources: sources, Failure: (string?)null);
                     }
                     return (Sources: Array.Empty<PlaybackSource>(), Failure: (string?)null);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception ex) when (ex is HttpRequestException or CuevanaRequestException or OperationCanceledException or System.Text.Json.JsonException or IOException)
+                catch (Exception ex) when (ex is StreamHub.Models.HDFullException or HttpRequestException or CuevanaRequestException or OperationCanceledException or System.Text.Json.JsonException or IOException)
                 {
                     return (Sources: Array.Empty<PlaybackSource>(), Failure: item.Name);
                 }

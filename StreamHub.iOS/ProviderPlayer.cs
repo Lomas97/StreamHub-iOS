@@ -224,6 +224,8 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             AllowsPictureInPictureMediaPlayback = true
         };
         config.Preferences.JavaScriptCanOpenWindowsAutomatically = false;
+        config.UserContentController.AddUserScript(new WKUserScript(new NSString(ProviderWindows.BlockPopups),
+            WKUserScriptInjectionTime.AtDocumentStart, false));
         if (OperatingSystem.IsIOSVersionAtLeast(16))
             config.Preferences.ElementFullscreenEnabled = true;
         if (url.IdnHost == "koddo.to")
@@ -235,7 +237,7 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         browser = new WKWebView(CoreGraphics.CGRect.Empty, config) { BackgroundColor = UIColor.Black };
         windowPolicy = new ProviderWindowPolicy();
         browser.UIDelegate = windowPolicy;
-        navigation = new ProviderNavigation(url.IdnHost,
+        navigation = new ProviderNavigation(url,
             code => documentStatus = code,
             issue => { navigationIssue = issue; Report(issue); });
         browser.NavigationDelegate = navigation;
@@ -268,7 +270,8 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         using var request = url.IdnHost == "koddo.to"
             ? new NSUrlRequest(address, NSUrlRequestCachePolicy.ReloadIgnoringLocalCacheData, 20)
             : new NSUrlRequest(address);
-        browser.LoadRequest(request);
+        if (ProviderWindows.Frame(url) is { } frame) browser.LoadHtmlString(frame, null);
+        else browser.LoadRequest(request);
     }
 
     public override void ViewDidDisappear(bool animated)
@@ -368,8 +371,9 @@ internal sealed class ProviderWindowPolicy : WKUIDelegate
         WKNavigationAction navigationAction, WKWindowFeatures windowFeatures) => null;
 }
 
-internal sealed class ProviderNavigation(string host, Action<int> status, Action<string> report) : WKNavigationDelegate
+internal sealed class ProviderNavigation(Uri origin, Action<int> status, Action<string> report) : WKNavigationDelegate
 {
+    private readonly string host = origin.IdnHost;
     public override void DecidePolicy(WKWebView webView, WKNavigationAction action, Action<WKNavigationActionPolicy> decide)
     {
         var target = action.TargetFrame;
@@ -379,7 +383,8 @@ internal sealed class ProviderNavigation(string host, Action<int> status, Action
             decide(WKNavigationActionPolicy.Cancel);
             return;
         }
-        if (target.MainFrame && (url?.Scheme != "https" || !string.Equals(url.Host, host, StringComparison.OrdinalIgnoreCase)))
+        if (target.MainFrame && !(url?.AbsoluteString == "about:blank" && ProviderWindows.Frame(origin) is not null) &&
+            (!Uri.TryCreate(url?.AbsoluteString, UriKind.Absolute, out var address) || !ProviderWindows.Allows(origin, address)))
         {
             report($"Se bloqueó una redirección de {host} a otro sitio.");
             decide(WKNavigationActionPolicy.Cancel);

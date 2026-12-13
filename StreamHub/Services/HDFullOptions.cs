@@ -10,6 +10,8 @@ public sealed class HDFullOptions
     public Dictionary<string, string> EmbedProviders { get; set; } = new(StringComparer.OrdinalIgnoreCase)
     {
         ["powvideo.org"] = "/embed-",
+        ["powwideo.org"] = "/embed-",
+        ["hqq.tv"] = "/player/embed_player.php",
         ["streamplay.to"] = "/embed-",
         ["streamtape.com"] = "/e/",
         ["mixdrop.bz"] = "/e/",

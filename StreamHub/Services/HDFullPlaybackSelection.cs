@@ -45,18 +45,19 @@ internal static class HDFullPlaybackSelection
 
     private static bool Matches(HDFullVersion version, string selected)
     {
-        var language = Normalize(version.Language);
-        var subtitles = Normalize(version.Subtitles);
+        return Classify(version.Language, version.Subtitles) == selected;
+    }
+
+    internal static string? Classify(string? audio, string? subs)
+    {
+        var language = Normalize(audio);
+        var subtitles = Normalize(subs);
         var castilian = language is "esp" or "es" or "es-es" or "espanol" or "castellano" or "audio espanol" or "audio castellano";
         var latin = language is "lat" or "latino" or "audio latino" or "es-mx" or "es-419" or "espanol latino";
-        return selected switch
-        {
-            "latino" => latin,
-            "vose" => language is "espsub" or "vose" or "subtitulo espanol" ||
-                !castilian && !latin &&
-                subtitles is "es" or "esp" or "es-es" or "espanol" or "castellano",
-            _ => castilian
-        };
+        if (castilian) return "castellano";
+        if (latin) return "latino";
+        return language is "espsub" or "vose" or "subtitulo espanol" ||
+            subtitles is "es" or "esp" or "es-es" or "espanol" or "castellano" ? "vose" : null;
     }
 
     private static int PlaybackPriority(HDFullVersion version)

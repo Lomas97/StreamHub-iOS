@@ -124,6 +124,7 @@
     document.addEventListener('play', event => {
         const video = event.target;
         if (!(video instanceof HTMLVideoElement) || !video.matches('.inline-playback-screen > video')) return;
+        if (video.dataset.playerProvider === 'hdfull') return;
         const check = {};
         nativeChecks.set(video, check);
         let last = video.currentTime;
@@ -275,6 +276,13 @@
             if (video) restore(video);
         },
         syncVidRift,
+        reportNative(media, { seconds, duration, paused, ended, rate }) {
+            if (!media?.isConnected || !Number.isFinite(seconds) || !Number.isFinite(duration) ||
+                seconds <= 0 || duration <= 0 || seconds > duration + 2 ||
+                (ended && seconds < duration - 5)) return;
+            report(media, Math.min(seconds, duration), duration, paused || ended, ended, !paused && !ended,
+                Number.isFinite(rate) && rate > 0 ? rate : 1);
+        },
         failEmbed(frame) {
             if (frame?.isConnected && frame.dataset.playerProvider)
                 reportExhausted(frame, frame.dataset.playerProvider);

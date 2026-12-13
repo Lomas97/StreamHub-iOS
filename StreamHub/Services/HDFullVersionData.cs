@@ -16,6 +16,7 @@ internal sealed class HDFullVersionData
         ["2"] = "https://streamplay.to/embed-%s-920x560.html",
         ["6"] = "https://streamtape.com/e/%s",
         ["15"] = "https://mixdrop.bz/e/%s",
+        ["45"] = "https://hqq.tv/player/embed_player.php?vid=%s&autoplay=no",
         ["40"] = "https://vidmoly.biz/embed-%s-920x560.html"
     };
     private static readonly Regex SportsFlag = new(

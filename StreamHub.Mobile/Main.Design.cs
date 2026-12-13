@@ -122,6 +122,12 @@ public sealed partial class Main
 
     private static string SourceName(PlaybackSource option) => option.SourceId switch
     {
+        "hdfull" => "HDFull TV · " + (option.Url?.IdnHost switch
+        {
+            "hqq.tv" => "Waaw", "streamtape.com" => "Streamtape", "vidmoly.biz" => "Vidmoly",
+            "powvideo.org" or "powwideo.org" => "Powvideo", "streamplay.to" => "Streamplay",
+            _ => option.Provider ?? option.Url?.IdnHost
+        }),
         NativePageAddresses.VivariumId => "Vivarium",
         NativePageAddresses.CuevanaId => "Cuevana (página)",
         _ => option.Provider ?? option.Url?.IdnHost ?? "Fuente directa"

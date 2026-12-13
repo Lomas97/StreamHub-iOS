@@ -16,7 +16,7 @@ internal static class CuevanaHttpTransport
         UseCookies = false
     }) { Timeout = Timeout.InfiniteTimeSpan };
 
-    internal static HttpMessageHandler Create() => CreateFor(Host, useSecureDns: true);
+    internal static HttpMessageHandler Create() => CreateFor(NativePageAddresses.CuevanaHost, useSecureDns: true);
 
     internal static HttpMessageHandler CreateFor(string host, bool useSecureDns = false) => new SocketsHttpHandler
     {
@@ -27,13 +27,22 @@ internal static class CuevanaHttpTransport
         ConnectCallback = (context, ct) => ConnectAsync(host, context, useSecureDns, ct)
     };
 
-    private static async ValueTask<Stream> ConnectAsync(string host, SocketsHttpConnectionContext context, bool useSecureDns, CancellationToken ct)
+    internal static async Task<IPAddress[]> SystemAddressesAsync(string host, bool allowFallback, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (allowFallback) deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        try { return (await Dns.GetHostAddressesAsync(host, deadline.Token)).Where(IsPublic).ToArray(); }
+        catch (SocketException) when (allowFallback) { return []; }
+        catch (OperationCanceledException) when (allowFallback && !ct.IsCancellationRequested) { return []; }
+    }
+
+    internal static async ValueTask<Stream> ConnectAsync(string host, SocketsHttpConnectionContext context, bool useSecureDns, CancellationToken ct)
     {
         var endpoint = context.DnsEndPoint;
         if (!endpoint.Host.Equals(host, StringComparison.OrdinalIgnoreCase) || endpoint.Port != 443)
             throw new PublicOriginException("El destino está fuera del origen autorizado.");
 
-        var addresses = (await Dns.GetHostAddressesAsync(endpoint.Host, ct)).Where(IsPublic).ToArray();
+        var addresses = await SystemAddressesAsync(endpoint.Host, useSecureDns, ct);
         if (addresses.Length == 0 && useSecureDns)
         {
             try
@@ -65,16 +74,77 @@ internal static class CuevanaHttpTransport
 
     internal static Task<IPAddress[]> ResolveSecureAsync(string host, CancellationToken ct)
     {
-        return host is Host or "koddo.to" or NativePageAddresses.CuevanaHost
+        return host is Host or "koddo.to" or NativePageAddresses.CuevanaHost or "hdfull.today" or "www3.hdfull.one"
             ? ReadPublicDnsFamiliesAsync(type => QuerySecureDnsAsync(host, type, ct), ct)
             : Task.FromResult(Array.Empty<IPAddress>());
     }
 
-    internal static async Task<IPAddress?> ResolveBrowserAddressAsync(string host, CancellationToken ct)
+    internal static readonly string[] PlayerHosts =
+        ["koddo.to", NativePageAddresses.CuevanaHost, "powvideo.org", "powwideo.org", "streamplay.to", "straemplay.org", "mxdrop.click", "vidmoly.biz"];
+
+    // Never route a player to an address that cannot authenticate its original HTTPS hostname.
+    internal static async Task<IPAddress?> ResolveBrowserAddressAsync(string host, CancellationToken ct, IPAddress? lastGood = null)
     {
-        if (host is not ("koddo.to" or NativePageAddresses.CuevanaHost)) return null;
-        var addresses = await QuerySecureDnsAsync(host, 1, ct);
-        return addresses.FirstOrDefault(IsPublic);
+        if (!PlayerHosts.Contains(host)) return null;
+        var local = await SystemAddressesAsync(host, true, ct);
+        if (await FirstTrustedAsync(host, local, ct) is not null) return null;
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (attempt == 1 && lastGood is not null && !local.Contains(lastGood) &&
+                await FirstTrustedAsync(host, [lastGood], ct) is not null)
+                return lastGood;
+            try
+            {
+                var addresses = await QuerySecureDnsAsync(host, 1, ct, attempt == 0 ? 3 : 5);
+                if (await FirstTrustedAsync(host, addresses.Except(local), ct) is { } address)
+                    return address;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested &&
+                ex is HttpRequestException or OperationCanceledException or InvalidDataException)
+            {
+                System.Diagnostics.Trace.TraceWarning("DNS de {0}, intento {1}: {2}", host, attempt + 1, ex.GetType().Name);
+            }
+        }
+        return null;
+    }
+
+    private static async Task<IPAddress?> FirstTrustedAsync(string host, IEnumerable<IPAddress> addresses, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(2));
+        var token = limit.Token;
+        var pending = addresses.Where(IsPublic).Distinct().Take(4).Select(CheckAsync).ToList();
+        while (pending.Count > 0)
+        {
+            var task = await Task.WhenAny(pending);
+            pending.Remove(task);
+            if (await task is { } valid)
+            {
+                limit.Cancel();
+                return valid;
+            }
+        }
+        return null;
+
+        async Task<IPAddress?> CheckAsync(IPAddress address)
+        {
+            try
+            {
+                using var socket = new TcpClient(address.AddressFamily);
+                await socket.ConnectAsync(address, 443, token);
+                using var tls = new System.Net.Security.SslStream(socket.GetStream());
+                await tls.AuthenticateAsClientAsync(new System.Net.Security.SslClientAuthenticationOptions
+                    { TargetHost = host }, token);
+                return address;
+            }
+            catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException or
+                System.Security.Authentication.AuthenticationException)
+            {
+                return null;
+            }
+        }
     }
 
     internal static async Task<IPAddress[]> ReadPublicDnsFamiliesAsync(Func<ushort, Task<IPAddress[]>> query, CancellationToken ct)
@@ -97,12 +167,12 @@ internal static class CuevanaHttpTransport
         return addresses;
     }
 
-    private static async Task<IPAddress[]> QuerySecureDnsAsync(string host, ushort type, CancellationToken ct)
+    private static async Task<IPAddress[]> QuerySecureDnsAsync(string host, ushort type, CancellationToken ct, int? seconds = null)
     {
         // Consulta DNS en formato binario (RFC 8484).
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         // El resolutor configurado ha tardado más de cuatro segundos en devolver respuestas válidas para Koddo.
-        deadline.CancelAfter(TimeSpan.FromSeconds(host == "koddo.to" ? 7 : 4));
+        deadline.CancelAfter(TimeSpan.FromSeconds(seconds ?? (host == "koddo.to" ? 7 : 4)));
         List<byte> question = [0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
         foreach (var label in host.Split('.'))
         {
