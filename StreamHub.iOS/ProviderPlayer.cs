@@ -191,7 +191,7 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         var heading = new UILabel { Text = title, TextColor = UIColor.White, TextAlignment = UITextAlignment.Center,
             LineBreakMode = UILineBreakMode.TailTruncation };
         heading.SetContentCompressionResistancePriority((float)UILayoutPriority.DefaultLow, UILayoutConstraintAxis.Horizontal);
-        var controls = new UIStackView(new UIView[] { close, heading }) { Distribution = UIStackViewDistribution.Fill, Spacing = 12 };
+        var controls = new UIStackView(new UIView[] { close, heading }) { Distribution = UIStackViewDistribution.Fill, Spacing = 6 };
         if (playback is not null)
         {
             var picker = new AVRoutePickerView(CoreGraphics.CGRect.Empty)
@@ -228,7 +228,13 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             retry.TouchUpInside += (_, _) => LoadProvider();
             controls.AddArrangedSubview(retry);
         }
-        status = new UILabel { TextColor = UIColor.White, Lines = 0, TextAlignment = UITextAlignment.Center, Hidden = true };
+        foreach (var button in controls.ArrangedSubviews.OfType<UIButton>())
+        {
+            if (button.TitleLabel is not { } label) continue;
+            label.AdjustsFontSizeToFitWidth = true;
+            label.MinimumScaleFactor = 0.75f;
+        }
+        status = new UILabel { TextColor = UIColor.White, Lines = 2, TextAlignment = UITextAlignment.Center, Hidden = true };
         // This browser has no Blazor script bridge and shares no website data with the application's WebView.
         using var config = new WKWebViewConfiguration
         {
@@ -242,6 +248,8 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             WKUserScriptInjectionTime.AtDocumentStart, false));
         if (OperatingSystem.IsIOSVersionAtLeast(16))
             config.Preferences.ElementFullscreenEnabled = true;
+        config.UserContentController.AddUserScript(new WKUserScript(new NSString(ProviderPagePresentation.FitViewport),
+            WKUserScriptInjectionTime.AtDocumentEnd, true));
         if (url.IdnHost == "koddo.to")
             config.UserContentController.AddUserScript(new WKUserScript(new NSString(ProviderPresentation.Koddo),
                 WKUserScriptInjectionTime.AtDocumentEnd, true));
@@ -249,6 +257,7 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             config.UserContentController.AddUserScript(new WKUserScript(new NSString(presentation),
                 WKUserScriptInjectionTime.AtDocumentStart, true));
         browser = new WKWebView(CoreGraphics.CGRect.Empty, config) { BackgroundColor = UIColor.Black };
+        browser.ScrollView.ContentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentBehavior.Never;
         windowPolicy = new ProviderWindowPolicy();
         browser.UIDelegate = windowPolicy;
         navigation = new ProviderNavigation(url,
@@ -266,8 +275,8 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         {
             layout.TopAnchor.ConstraintEqualTo(guide.TopAnchor),
             layout.BottomAnchor.ConstraintEqualTo(guide.BottomAnchor),
-            layout.LeadingAnchor.ConstraintEqualTo(guide.LeadingAnchor, 10),
-            layout.TrailingAnchor.ConstraintEqualTo(guide.TrailingAnchor, -10),
+            layout.LeadingAnchor.ConstraintEqualTo(guide.LeadingAnchor),
+            layout.TrailingAnchor.ConstraintEqualTo(guide.TrailingAnchor),
             controls.HeightAnchor.ConstraintEqualTo(42)
         });
         LoadProvider();

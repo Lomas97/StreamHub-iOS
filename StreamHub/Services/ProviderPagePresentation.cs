@@ -2,6 +2,66 @@ namespace StreamHub.Services;
 
 public static class ProviderPagePresentation
 {
+    // Only injected in dedicated playback views. Keep controls and captions in their own
+    // stacking context. Never stretch a video independently of its player.
+    public const string FitViewport = """
+        (() => {
+            const fit = () => {
+                if (!document.head || document.getElementById('streamhub-fit')) return;
+                if (!document.querySelector('meta[name="viewport"]')) {
+                    const meta = document.createElement('meta');
+                    meta.name = 'viewport';
+                    meta.content = 'width=device-width, initial-scale=1';
+                    document.head.append(meta);
+                }
+                const style = document.createElement('style');
+                style.id = 'streamhub-fit';
+                style.textContent = `
+                    html:has(body > :is(video,iframe,.jwplayer,.video-js,.plyr):only-of-type),
+                    body:has(> :is(video,iframe,.jwplayer,.video-js,.plyr):only-of-type) { margin: 0; }
+                    body > :is(video,iframe):only-child,
+                    body > :is(.jwplayer,.video-js,.plyr):only-of-type:not(:fullscreen) {
+                        box-sizing: border-box !important; position: fixed !important; inset: 0 !important;
+                        width: 100% !important; height: 100% !important; max-width: none !important;
+                        max-height: none !important; margin: 0 !important; padding: 0 !important;
+                        aspect-ratio: auto !important; border: 0; object-fit: contain;
+                    }
+                    .titlePlayer:has(.playerPlayerHost), .titlePlayer .playerPlayerHost {
+                        box-sizing: border-box !important; min-width: 0 !important; min-height: 0 !important;
+                        width: 100% !important; height: 100% !important; max-height: none !important;
+                        max-width: none !important; padding: 0 !important; aspect-ratio: auto !important;
+                    }
+                    body :has(.titlePlayer .playerPlayerHost) {
+                        transform: none !important; translate: none !important; scale: none !important;
+                        filter: none !important; perspective: none !important; contain: none !important;
+                        will-change: auto !important; overflow: visible !important; clip-path: none !important;
+                        content-visibility: visible !important; container-type: normal !important;
+                    }
+                    .titlePlayer:has(.playerPlayerHost) {
+                        width: 100vw !important; height: 100vh !important; height: 100dvh !important;
+                    }
+                    .titlePlayer .playerPlayerHost { position: absolute !important; inset: 0 !important; }
+                    .titlePlayer .playerPlayerHost video:not(:fullscreen) {
+                        width: 100% !important; height: 100% !important; object-fit: contain !important;
+                    }
+                `;
+                if (['vidrock.net','vidnest.fun','meowtv.ru'].includes(location.hostname)) {
+                    style.textContent += `
+                        html, body { margin: 0 !important; scrollbar-width: none !important; }
+                        video:not(:fullscreen) {
+                            aspect-ratio: auto !important; object-fit: contain !important;
+                            max-height: 100vh !important; max-height: 100dvh !important;
+                            max-width: 100vw !important; width: 100% !important; height: 100% !important;
+                        }
+                    `;
+                }
+                document.head.append(style);
+            };
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fit, {once:true});
+            else fit();
+        })();
+        """;
+
     internal const string Script = """
         (() => {
             if (window !== window.top) return;
@@ -10,9 +70,10 @@ public static class ProviderPagePresentation
             let contents;
             let controls = '';
             if (location.origin === 'https://vivarium.st' && /^\/[ms]\/[a-z0-9-]+-\d+$/.test(location.pathname)) {
-                shell = '[class*="Watch-module__"][class*="__frame"]';
+                shell = '[class*="__frame"]:has(> [class*="__player"] > video), [class*="Watch-module__"][class*="__frame"]';
                 contents = ['video'];
                 controls = `
+                    [data-streamhub-native-shell] > [class*="__player"],
                     [data-streamhub-native-shell] video {
                         width: 100% !important; height: 100% !important; object-fit: contain !important;
                     }
@@ -25,7 +86,11 @@ public static class ProviderPagePresentation
                     [data-streamhub-native-shell] { display: flex !important; flex-direction: column; }
                     [data-streamhub-native-shell] .tabs-video { flex: 0 0 auto; position: relative; z-index: 1; }
                     [data-streamhub-native-shell] .video { flex: 1 1 0; min-height: 0; padding: 0 !important; }
-                    [data-streamhub-native-shell] .video-sandbox iframe { width: 100%; height: 100%; }
+                    [data-streamhub-native-shell] .video-sandbox,
+                    [data-streamhub-native-shell] .video-sandbox iframe {
+                        width: 100% !important; height: 100% !important; padding: 0 !important;
+                        aspect-ratio: auto !important; box-sizing: border-box;
+                    }
                 `;
             } else if (location.origin === 'https://flystream.net' && /^\/(?:movie|tv)\/[1-9]\d*$/.test(location.pathname)) {
                 // FlyStream mounts the phone controls outside .player-slot before creating the video.
@@ -41,16 +106,28 @@ public static class ProviderPagePresentation
                 shell = '.watch-layout';
                 contents = ['.watch-desktop-topbar', 'iframe'];
                 controls = `
-                    [data-streamhub-native-shell] { margin: 0 !important; }
-                    [data-streamhub-native-shell] iframe { width: 100%; }
+                    [data-streamhub-native-shell] { display: flex !important; flex-direction: column; }
+                    [data-streamhub-native-shell] :is(.watch-mobile-header,.cz-watch-label,.cz-watch-hint) { display: none !important; }
+                    [data-streamhub-native-shell] .watch-mobile-server { padding: 2px !important; margin: 0 !important; }
+                    [data-streamhub-native-shell] .watch-desktop-topbar { flex: 0 0 auto; }
+                    [data-streamhub-native-shell] > :is(iframe, :has(iframe)) { flex: 1 1 0; min-height: 0; }
+                    [data-streamhub-native-shell] iframe {
+                        width: 100% !important; height: 100% !important; margin: 0 !important;
+                        min-height: 0 !important; flex: 1 1 0 !important; box-sizing: border-box !important; border: 0 !important;
+                    }
                 `;
             } else if (location.origin === 'https://reelix.ac' && /^\/watch\/(?:movie|tv)\/\d+$/.test(location.pathname)) {
                 shell = '.reel-player-column';
                 contents = ['.reel-player-toolbar', '.reel-player-shell'];
                 controls = `
                     [data-streamhub-native-shell] { display: flex !important; flex-direction: column; }
+                    [data-streamhub-native-shell] :is(.reel-player-note,.reel-player-direct-note) { display: none !important; }
                     [data-streamhub-native-shell] .reel-player-toolbar { flex: 0 0 auto; }
                     [data-streamhub-native-shell] .reel-player-shell { flex: 1 1 0; min-height: 0; }
+                    [data-streamhub-native-shell] .reel-player-frame {
+                        height: 100% !important; min-height: 0 !important; aspect-ratio: auto !important;
+                        box-sizing: border-box !important; padding: 0 !important;
+                    }
                 `;
             } else return;
             const install = () => {
@@ -84,26 +161,41 @@ public static class ProviderPagePresentation
                         background: #000;
                         z-index: 2147483647;
                     }
+                    [data-streamhub-native-shell] iframe {
+                        display: block; border: 0; max-height: 100%; max-width: 100%;
+                    }
+                    [data-streamhub-native-shell] .reel-player-shell iframe {
+                        width: 100% !important; height: 100% !important;
+                    }
                     ${controls}
                 `;
                 document.head.append(style);
                 let active;
                 const update = () => {
                     const player = Array.from(document.querySelectorAll(shell))
+                        .filter(node => node.getClientRects().length && !node.closest('[hidden]'))
                         .find(node => (location.hostname === 'flystream.net' && node.matches('.rp.rp--theater') ||
                             contents.every(selector => node.querySelector(selector))) &&
                             (location.hostname !== 'flystream.net' || node.getClientRects().length > 0));
                     const target = player || (location.origin === 'https://vivarium.st' &&
                         Array.from(document.querySelectorAll('video:not([data-preview])'))
-                            .filter(v => !v.closest('aside, header, footer, [role="banner"]') && !v.loop)
+                            .filter(v => v.getClientRects().length && !v.closest('aside, header, footer, [role="banner"]') && !v.loop)
                             .sort((a,b) => b.clientWidth - a.clientWidth)[0]
-                            ?.closest('[class*="__player"], [class*="player" i], [data-player], [class*="__frame"]'));
+                            ?.parentElement?.closest('[class*="__player"], [data-player], [class*="__frame"], [class*="player" i]'));
                     if ((target || undefined) === active) return;
                     active?.removeAttribute('data-streamhub-native-shell');
                     active = target || undefined;
                     active?.setAttribute('data-streamhub-native-shell', '');
                 };
-                new MutationObserver(update).observe(document.body, {
+                let scheduled = false;
+                const schedule = () => {
+                    if (scheduled) return;
+                    scheduled = true;
+                    requestAnimationFrame(() => { scheduled = false; update(); });
+                };
+                window.addEventListener('resize', schedule);
+                window.visualViewport?.addEventListener('resize', schedule);
+                new MutationObserver(schedule).observe(document.body, {
                     childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden']
                 });
                 update();
