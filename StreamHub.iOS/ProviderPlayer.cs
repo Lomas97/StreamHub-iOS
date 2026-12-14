@@ -169,6 +169,7 @@ internal sealed class NativeMediaController(AVPlayer player, double resumeSecond
 internal sealed class ProviderView(Uri url, string title, ProviderPlayback? playback) : UIViewController
 {
     private WKWebView? browser;
+    private bool framed = ProviderWindows.PreferFrame(url);
     private ProviderNavigation? navigation;
     private WKUIDelegate? windowPolicy;
     private UILabel? status;
@@ -207,7 +208,20 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         check.AccessibilityLabel = "Copiar diagnóstico del reproductor";
         check.TouchUpInside += (_, _) => CopyDiagnostics();
         controls.AddArrangedSubview(check);
-        if (url.IdnHost == "koddo.to")
+        if (ProviderWindows.CanFrame(url))
+        {
+            var switcher = UIButton.FromType(UIButtonType.System);
+            void UpdateLabel() => switcher.SetTitle(framed ? "Usar visor" : "Usar marco", UIControlState.Normal);
+            UpdateLabel();
+            switcher.TouchUpInside += (_, _) =>
+            {
+                framed = !framed;
+                UpdateLabel();
+                LoadProvider();
+            };
+            controls.AddArrangedSubview(switcher);
+        }
+        else if (url.IdnHost is "koddo.to" or "flystream.net" or "vivarium.st")
         {
             var retry = UIButton.FromType(UIButtonType.System);
             retry.SetTitle("Recargar", UIControlState.Normal);
@@ -270,7 +284,9 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         using var request = url.IdnHost == "koddo.to"
             ? new NSUrlRequest(address, NSUrlRequestCachePolicy.ReloadIgnoringLocalCacheData, 20)
             : new NSUrlRequest(address);
-        if (ProviderWindows.Frame(url) is { } frame) browser.LoadHtmlString(frame, null);
+        browser.StopLoading();
+        if (navigation is not null) navigation.Framed = framed;
+        if (framed && ProviderWindows.Frame(url) is { } frame) browser.LoadHtmlString(frame, null);
         else browser.LoadRequest(request);
     }
 
@@ -303,7 +319,7 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         if (playback is null || browser is null) return;
         browser.EvaluateJavaScript("""
             (() => {
-                const videos = [...document.querySelectorAll('video')];
+                const videos = [...(document.querySelector('[data-streamhub-native-shell]') || document).querySelectorAll('video')];
                 const video = videos.find(v => !v.paused && v.readyState > 1) || videos.find(v => v.currentTime > 0 && v.readyState > 1);
                 return JSON.stringify(video && Number.isFinite(video.duration) && video.duration > 0
                     ? [video.currentTime, video.duration, video.ended] : null);
@@ -358,7 +374,7 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             var media = result is NSString message && error is null ? message.ToString() : "sin datos WebKit";
             var routes = string.Join(", ", AVAudioSession.SharedInstance().CurrentRoute.Outputs.Select(output => output.PortType.ToString()));
             UIPasteboard.General.String = $"StreamHub iOS {NSBundle.MainBundle.ObjectForInfoDictionary("CFBundleShortVersionString")}\n" +
-                $"Proveedor: {title}\nHost: {url.IdnHost}\nHTTP: {documentStatus?.ToString() ?? "sin respuesta"}\n" +
+                $"Proveedor: {title}\nModo: {(framed ? "marco" : "visor")}\nHost: {url.IdnHost}\nHTTP: {documentStatus?.ToString() ?? "sin respuesta"}\n" +
                 $"Navegación: {navigationIssue ?? "sin error de documento"}\nSalida de audio iOS: {routes}\nVídeo: {media}";
             Report("Diagnóstico copiado.");
         });
@@ -374,6 +390,7 @@ internal sealed class ProviderWindowPolicy : WKUIDelegate
 internal sealed class ProviderNavigation(Uri origin, Action<int> status, Action<string> report) : WKNavigationDelegate
 {
     private readonly string host = origin.IdnHost;
+    public bool Framed { get; set; }
     public override void DecidePolicy(WKWebView webView, WKNavigationAction action, Action<WKNavigationActionPolicy> decide)
     {
         var target = action.TargetFrame;
@@ -383,8 +400,8 @@ internal sealed class ProviderNavigation(Uri origin, Action<int> status, Action<
             decide(WKNavigationActionPolicy.Cancel);
             return;
         }
-        if (target.MainFrame && !(url?.AbsoluteString == "about:blank" && ProviderWindows.Frame(origin) is not null) &&
-            (!Uri.TryCreate(url?.AbsoluteString, UriKind.Absolute, out var address) || !ProviderWindows.Allows(origin, address)))
+        if (target.MainFrame && !(url?.AbsoluteString == "about:blank" && Framed) &&
+            (!Uri.TryCreate(url?.AbsoluteString, UriKind.Absolute, out var address) || !ProviderWindows.Allows(origin, address, Framed)))
         {
             report($"Se bloqueó una redirección de {host} a otro sitio.");
             decide(WKNavigationActionPolicy.Cancel);
@@ -395,7 +412,9 @@ internal sealed class ProviderNavigation(Uri origin, Action<int> status, Action<
 
     public override void DecidePolicy(WKWebView webView, WKNavigationResponse response, Action<WKNavigationResponsePolicy> decide)
     {
-        if (response.IsForMainFrame && response.Response is NSHttpUrlResponse http)
+        if (response.Response is NSHttpUrlResponse http && (response.IsForMainFrame ||
+            Framed && Uri.TryCreate(http.Url?.AbsoluteString, UriKind.Absolute, out var address) &&
+            ProviderWindows.Allows(origin, address)))
         {
             status((int)http.StatusCode);
             if (http.StatusCode >= 400) report($"{host} respondió HTTP {http.StatusCode}.");
@@ -414,7 +433,7 @@ internal sealed class ProviderNavigation(Uri origin, Action<int> status, Action<
         if (error.Code == -999) return;
 
         var message = $"{host} no cargó. WebKit: {error.Domain} ({error.Code}).";
-        if (host == "koddo.to")
+        if (host is "koddo.to" or "vivarium.st" or "flystream.net" || ProviderWindows.CanFrame(origin))
             message += $" Etapa: {stage}. {ConnectionDetails(error)}";
         report(message);
     }

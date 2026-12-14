@@ -5,6 +5,7 @@ public static class ProviderPagePresentation
     internal const string Script = """
         (() => {
             if (window !== window.top) return;
+            if (document.getElementById('streamhub-native-page-player')) return;
             let shell;
             let contents;
             let controls = '';
@@ -27,8 +28,9 @@ public static class ProviderPagePresentation
                     [data-streamhub-native-shell] .video-sandbox iframe { width: 100%; height: 100%; }
                 `;
             } else if (location.origin === 'https://flystream.net' && /^\/(?:movie|tv)\/[1-9]\d*$/.test(location.pathname)) {
-                shell = '.player-slot .reel-player-mount';
-                contents = ['.rp video.rp__video'];
+                // FlyStream mounts the phone controls outside .player-slot before creating the video.
+                shell = '.player-slot .reel-player-mount, .rp.rp--theater';
+                contents = ['video.rp__video, .rp__upnext-play'];
                 controls = `
                     [data-streamhub-native-shell] .rp {
                         position: absolute !important; inset: 0 !important;
@@ -55,13 +57,13 @@ public static class ProviderPagePresentation
                 const style = document.createElement('style');
                 style.id = 'streamhub-native-page-player';
                 style.textContent = `
-                    html, body {
+                    html:has([data-streamhub-native-shell]), body:has([data-streamhub-native-shell]) {
                         background: #000 !important;
                         overflow: hidden !important;
                         scrollbar-width: none !important;
                         margin: 0 !important;
                     }
-                    body { visibility: hidden !important; }
+                    body:has([data-streamhub-native-shell]) { visibility: hidden !important; }
                     body :has([data-streamhub-native-shell]) {
                         transform: none !important; filter: none !important; perspective: none !important;
                         contain: none !important; will-change: auto !important; overflow: visible !important;
@@ -88,7 +90,9 @@ public static class ProviderPagePresentation
                 let active;
                 const update = () => {
                     const player = Array.from(document.querySelectorAll(shell))
-                        .find(node => contents.every(selector => node.querySelector(selector)));
+                        .find(node => (location.hostname === 'flystream.net' && node.matches('.rp.rp--theater') ||
+                            contents.every(selector => node.querySelector(selector))) &&
+                            (location.hostname !== 'flystream.net' || node.getClientRects().length > 0));
                     const target = player || (location.origin === 'https://vivarium.st' &&
                         Array.from(document.querySelectorAll('video:not([data-preview])'))
                             .filter(v => !v.closest('aside, header, footer, [role="banner"]') && !v.loop)
@@ -99,7 +103,9 @@ public static class ProviderPagePresentation
                     active = target || undefined;
                     active?.setAttribute('data-streamhub-native-shell', '');
                 };
-                new MutationObserver(update).observe(document.body, { childList: true, subtree: true });
+                new MutationObserver(update).observe(document.body, {
+                    childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden']
+                });
                 update();
                 if (location.origin === 'https://vivarium.st') {
                     document.addEventListener('click', event => {
