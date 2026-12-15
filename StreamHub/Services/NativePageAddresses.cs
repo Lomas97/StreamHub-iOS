@@ -21,7 +21,7 @@ internal static class NativePageAddresses
 
     internal const string VivariumId = "vivarium-pagina";
     internal const string CuevanaId = "cuevana-pagina";
-    internal const string CuevanaHost = "cuevana3n.pro";
+    internal const string CuevanaHost = "cuevana3q.pro";
 
     internal static Uri? Vivarium(int id, string? title, string? originalTitle, int? season, int? episode)
     {
