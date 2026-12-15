@@ -50,7 +50,7 @@ public sealed class HDFullClient(
             }
         }, ct);
 
-    public Task SignInAsync(string username, string password, CancellationToken ct = default) =>
+    public Task SignInAsync(string username, string password, CancellationToken ct = default, string? loginHost = null) =>
         WithSessionAsync(async token =>
         {
             CheckEnabled();
@@ -63,11 +63,18 @@ public sealed class HDFullClient(
             var profile = await profiles.EnsureLoadedAsync(token) ??
                 throw new HDFullException(HDFullFailure.Session, "Selecciona un perfil de StreamHub para vincular HDFull.");
             var origin = HDFullDomainProvider.Root(configured);
+            if (!string.IsNullOrEmpty(loginHost) && loginHost != origin.IdnHost)
+            {
+                var published = await domains.PublishedAsync(token);
+                origin = published.FirstOrDefault(d => d.IdnHost == loginHost && HDFullDomainProvider.IsCatalogueOrigin(d))
+                    ?? throw new HDFullException(HDFullFailure.InvalidSource,
+                        "El directorio ya no confirma ese dominio. Actualiza la lista antes de iniciar sesión.");
+            }
             using var candidate = CreateSession(origin);
             await RunAsync(origin, async (session, requestToken) =>
             {
                 var (loginPage, csrf) = await OpenSessionAsync(session, origin, requestToken);
-                if (loginPage.AbsolutePath.TrimEnd('/') != "/login")
+                if (loginPage.IdnHost != origin.IdnHost || loginPage.AbsolutePath.TrimEnd('/') != "/login")
                     throw new HDFullException(HDFullFailure.Parse, "HDFull redirigió el formulario de inicio de sesión.");
 
                 await ReadAsync(session, new Uri(origin, "a/login"), "autenticación", requestToken,
@@ -124,12 +131,16 @@ public sealed class HDFullClient(
 
         var active = authenticated;
         var signedOrigin = active?.Origin;
-        var available = signedOrigin is null ? await domains.GetDomainsAsync(ct) :
-            new[] { signedOrigin, HDFullDomainProvider.One }.Distinct().ToArray();
+        var available = new Queue<Uri>();
+        if (signedOrigin is not null) available.Enqueue(signedOrigin);
+        else foreach (var candidate in await domains.GetDomainsAsync(ct)) available.Enqueue(candidate);
+        var tried = new HashSet<Uri>();
+        var refreshed = false;
         logger.LogInformation("HDFull buscar: sesión autenticada reutilizada={Authenticated}, dominio fijado={Domain}",
             active is not null, active?.Origin?.Host);
-        foreach (var domain in available)
+        while (available.TryDequeue(out var domain))
         {
+            if (!tried.Add(domain)) continue;
             var existing = domain == signedOrigin ? active : null;
             try
             {
@@ -179,20 +190,24 @@ public sealed class HDFullClient(
                 }, ct, existing);
 
                 completed = true;
-                if (matches.Length > 0)
+                if (matches.Length > 0 || existing is not null)
                     return matches;
             }
             catch (HDFullException ex)
             {
+                if (existing is not null && !AccessFailed(ex)) throw;
+                if (!refreshed && AccessFailed(ex))
+                {
+                    refreshed = true;
+                    available.Clear();
+                    foreach (var candidate in await domains.RefreshAsync(ct))
+                        if (candidate != signedOrigin) available.Enqueue(candidate);
+                }
                 failures.Add(ex);
                 logger.LogInformation("HDFull buscar: dominio={Host}; fallo={Failure}; sesión del perfil={Authenticated}",
                     domain.IdnHost, ex.Failure, existing is not null);
             }
         }
-
-        if (completed && failures.Count > 0 && signedOrigin is not null && signedOrigin != HDFullDomainProvider.One)
-            throw new HDFullException(failures[^1].Failure,
-                $"El buscador de {signedOrigin.IdnHost} no devolvió una ficha coincidente. Falló la consulta al dominio alternativo. {failures[^1].Message}");
 
         if (completed)
             return [];
@@ -202,6 +217,11 @@ public sealed class HDFullClient(
                 $"Cloudflare exige una verificación del navegador en los {failures.Count} dominios de HDFull probados. Abre HDFull en tu navegador para continuar.",
                 new AggregateException(failures));
 
+        if (signedOrigin is not null && failures.Any(e => e.Failure == HDFullFailure.Session))
+            throw new HDFullException(HDFullFailure.DomainDiscovery,
+                $"No se pudo acceder a {signedOrigin.Host}. Los dominios alternativos requieren su propia sesión. Se conserva la cuenta vinculada.",
+                new AggregateException(failures));
+
         var cause = failures.FirstOrDefault(ex => ex.Failure is HDFullFailure.Session or HDFullFailure.Parse)
             ?? failures.FirstOrDefault(ex => ex.Failure == HDFullFailure.Cloudflare)
             ?? failures.FirstOrDefault();
@@ -209,6 +229,9 @@ public sealed class HDFullClient(
             cause?.Message ?? "HDFull no tiene dominios de catálogo disponibles.",
             failures.Count == 0 ? null : new AggregateException(failures));
     }
+
+    private static bool AccessFailed(HDFullException error) => error.Failure is
+        HDFullFailure.Connection or HDFullFailure.Timeout or HDFullFailure.Cloudflare or HDFullFailure.Http;
 
     public Task<HDFullPlayback> ResolvePlaybackAsync(string? url, int? season, int? episode, CancellationToken ct = default) =>
         WithProfileSessionAsync(token => ResolvePlaybackCoreAsync(url, season, episode, token), ct);
@@ -243,6 +266,30 @@ public sealed class HDFullClient(
                 page.IdnHost, page.AbsolutePath, season, episode);
         }
 
+        try { return await ReadPlaybackAsync(page, alternate, ct); }
+        catch (HDFullException error) when (AccessFailed(error))
+        {
+            foreach (var candidate in (await domains.RefreshAsync(ct)).Distinct())
+            {
+                if (candidate.IdnHost == page.IdnHost) continue;
+                try
+                {
+                    // Only the validated catalogue path is portable, never cookies or query parameters.
+                    var result = await ReadPlaybackAsync(new UriBuilder(page) { Host = candidate.IdnHost, Query = "", Fragment = "" }.Uri,
+                        alternate is null ? null : new UriBuilder(alternate) { Host = candidate.IdnHost }.Uri, ct);
+                    if (result.Versions.Any(v => v.Url is not null)) return result;
+                }
+                catch (HDFullException other) when (other.Failure != HDFullFailure.SessionExpired)
+                {
+                    logger.LogInformation("HDFull ficha alternativa {Host}: {Failure}", candidate.IdnHost, other.Failure);
+                }
+            }
+            throw;
+        }
+    }
+
+    private async Task<HDFullPlayback> ReadPlaybackAsync(Uri page, Uri? alternate, CancellationToken ct)
+    {
         var active = authenticated?.Origin?.Host == page.Host ? authenticated : null;
         return await RunAsync(HDFullDomainProvider.Root(page), async (session, token) =>
         {

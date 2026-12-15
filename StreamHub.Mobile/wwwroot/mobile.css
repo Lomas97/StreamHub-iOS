@@ -151,6 +151,11 @@ progress::-webkit-progress-bar { background: #151515a0; } progress::-webkit-prog
 .m-row span, .m-row strong { min-width: 0; overflow-wrap: anywhere; }
 .m-row .m-icon { width: 17px; height: 17px; color: var(--m-mint); }
 .m-row img { width: 33px; height: 49px; object-fit: cover; border-radius: 5px; }
+.m-dates { display:flex; gap:8px; overflow-x:auto; padding:6px 0 16px; }
+.m-dates button { flex:none; padding:10px 14px; background:#1b2939; color:white; border:0; border-radius:14px; }
+.m-dates b { display:block; text-transform:uppercase; font-size:11px; margin-bottom:5px; }
+.m-dates [aria-pressed=true] { color:#102333; background:var(--m-mint); }
+.m-calendar-row { display:flex; gap:10px; align-items:center; padding:10px; border-radius:14px; background:linear-gradient(100deg,#203247,#111c2c); margin-bottom:8px; }
 .m-calendar-date { font-size: 11px; font-weight: 750; color: var(--m-mint); min-width: 47px; }
 
 .m-playback { margin-top: 6px; }
