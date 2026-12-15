@@ -25,11 +25,10 @@
             frame.toggleAttribute('data-controls-hidden', !video.paused), 2800));
     }
     function checkIntro(video) {
-        const button = video.closest('.m-video')?.querySelector('[data-m-skip]');
-        if (!button) return;
-        const start = Number(button.dataset.mStart);
-        const end = Number(button.dataset.mEnd);
-        button.hidden = !(end > start && video.currentTime >= start && video.currentTime < end && end <= video.duration);
+        for (const button of video.closest('.m-video')?.querySelectorAll('[data-m-skip]') ?? []) {
+            const start = Number(button.dataset.mStart), end = Number(button.dataset.mEnd);
+            button.hidden = !(end > start && video.currentTime >= start && video.currentTime < end && end <= video.duration);
+        }
     }
     function videoEvent(event) {
         const video = event.target;
