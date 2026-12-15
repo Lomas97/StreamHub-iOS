@@ -126,24 +126,33 @@ else
                             <MobileShelf @key="section" Title="Mi lista" Items="@PendingLibraryItems.Take(18).ToArray()" Selected="OpenCardAsync" Seen="IsCardSeen" />
                             break;
                         case "personal":
-                            <MobileShelf @key="section" Title="Para ti" Items="@recommendations" Selected="OpenCardAsync" Seen="IsCardSeen" />
+                            <MobileShelf @key="section" Title="Para ti" Items="@VisibleHome(recommendations)" Selected="OpenCardAsync" Seen="IsCardSeen" />
                             break;
                         case "trending":
-                            <MobileShelf @key="section" Title="Tendencias" Items="@trending" Selected="OpenCardAsync" Seen="IsCardSeen" />
+                            <MobileShelf @key="section" Title="Tendencias" Items="@VisibleHome(trending)" Selected="OpenCardAsync" Seen="IsCardSeen" />
                             break;
                         case "top":
                             <MobileShelf @key="section" Title="Top 10 de la semana" Items="@trending.Take(10).ToArray()" Selected="OpenCardAsync" Ranked="true" />
                             break;
                         case "newmovies":
-                            <MobileShelf @key="section" Title="Películas populares" Items="@movies" Selected="OpenCardAsync" Seen="IsCardSeen" />
+                            <MobileShelf @key="section" Title="Películas populares" Items="@VisibleHome(movies)" Selected="OpenCardAsync" Seen="IsCardSeen" />
                             break;
                         case "newtv":
-                            <MobileShelf @key="section" Title="Series populares" Items="@shows" Selected="OpenCardAsync" />
+                            <MobileShelf @key="section" Title="Series populares" Items="@VisibleHome(shows)" Selected="OpenCardAsync" />
                             break;
                     }
                 }
+                <section class="m-section">
+                    <button class="m-outline" @onclick="ToggleHomeSeenAsync">@(HideSeen ? "Mostrar vistos en inicio" : "Ocultar vistos en inicio")</button>
+                    <select class="m-row" aria-label="Sagas en orden cronológico" value="@sagaIndex" @onchange="SelectSagaAsync">
+                        <option value="-1">Sagas en orden cronológico</option>
+                        @for (int n = 0; n < FilmTimeline.All.Length; ++n)
+                        { <option value="@n">@FilmTimeline.All[n].Name</option> }
+                    </select>
+                </section>
+                @if (sagaFilms.Length > 0) { <MobileShelf Title="Orden de la historia" Items="@sagaFilms" Selected="OpenCardAsync" Seen="IsCardSeen" /> }
                 @if (documentaries.Length > 0)
-                { <MobileShelf Title="Documentales" Items="@documentaries" Selected="OpenCardAsync" ViewAll="OpenDocumentariesAsync" /> }
+                { <MobileShelf Title="Documentales" Items="@VisibleHome(documentaries)" Selected="OpenCardAsync" ViewAll="OpenDocumentariesAsync" /> }
                 else if (!homeLoading)
                 { <section class="m-section"><button class="m-outline" @onclick="OpenDocumentariesAsync">Explorar documentales</button></section> }
                 @if (upcoming.Length > 0) { @Calendar(true) }
@@ -470,10 +479,24 @@ else
     </div>;
     private RenderFragment Calendar(bool shelf) => @<section class="m-section">
         @if (shelf) { <header class="m-section-title"><h2>Próximos episodios</h2><button class="m-text-button" @onclick="OpenCalendarAsync">Ver calendario</button></header> }
-        @foreach (var (title, entry) in upcoming.Take(shelf ? 4 : 30))
+        @if (!shelf && upcoming.Length > 0)
         {
-            <button class="m-row m-calendar-row" @onclick="() => OpenAsync(title, entry.SeasonNumber)">
-                <span class="m-calendar-date">@ShortDate(entry.AirDate)</span>
+            <div class="m-dates" aria-label="Fechas de emisión">
+                <button aria-pressed="@(calendarDate is null ? "true" : "false")" @onclick="() => calendarDate = null">Todas</button>
+                @foreach (var day in upcoming.Select(e => e.Episode.AirDate).Distinct())
+                {
+                    <button aria-pressed="@(calendarDate == day ? "true" : "false")" @onclick="() => calendarDate = day">
+                        <b>@DateOnly.Parse(day!).ToString("ddd", System.Globalization.CultureInfo.GetCultureInfo("es-ES"))</b>
+                        @ShortDate(day)
+                    </button>
+                }
+            </div>
+        }
+        @foreach (var (title, entry) in shelf ? upcoming.DistinctBy(e => e.Title.Id).Take(4) : upcoming.Where(e => calendarDate is null || e.Episode.AirDate == calendarDate))
+        {
+            <button class="m-row m-calendar-row" @onclick="() => OpenAsync(title, entry.SeasonNumber, entry.EpisodeNumber)">
+                @if (Art(title.Poster, "w185") is { } poster) { <img src="@poster" alt="" width="44" height="66" style="border-radius:8px;object-fit:cover" loading="lazy" /> }
+                <span class="m-calendar-date" style="color:#85ebcd;font-weight:700">@ShortDate(entry.AirDate)</span>
                 <span><strong>@title.Name</strong><small>T@(entry.SeasonNumber) · E@(entry.EpisodeNumber) · @entry.Name</small></span>
                 <MobileIcon Name="right" />
             </button>
@@ -516,8 +539,11 @@ else
                     <button class="m-circle" aria-label="Reproducir o pausar" data-m-player="play"><MobileIcon Name="play" /></button>
                     <button class="m-circle" aria-label="Avanzar diez segundos" data-m-player="10">+10</button>
                     <button class="m-circle" aria-label="Pantalla completa" data-m-player="full"><MobileIcon Name="expand" /></button>
-                    <button class="m-outline m-skip" type="button" hidden data-m-skip data-m-start="@IntroSegment?.Start.ToString(CultureInfo.InvariantCulture)"
-                            data-m-end="@IntroSegment?.End.ToString(CultureInfo.InvariantCulture)">Saltar introducción</button>
+                    @foreach (var part in skipSegments)
+                    {
+                        <button class="m-outline m-skip" type="button" hidden data-m-skip data-m-start="@part.Start.ToString(CultureInfo.InvariantCulture)"
+                                data-m-end="@part.End.ToString(CultureInfo.InvariantCulture)">Saltar @(part.Kind switch { "intro" => "introducción", "recap" => "resumen", _ => "créditos" })</button>
+                    }
                 </div>
             </div>
         }

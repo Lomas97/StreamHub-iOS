@@ -89,6 +89,33 @@ public sealed partial class Main
         };
     }
 
+    private bool HideSeen => State.Data.HideSeenProfiles.Contains(State.Profile.Id);
+    private LocalTitle[] VisibleHome(IEnumerable<LocalTitle> titles) =>
+        titles.Where(item => !HideSeen || !IsCardSeen(item)).ToArray();
+    private async Task ToggleHomeSeenAsync()
+    {
+        var id = State.Profile.Id;
+        await State.ChangeAsync(data =>
+        {
+            if (!data.HideSeenProfiles.Add(id)) data.HideSeenProfiles.Remove(id);
+        });
+        if (HideSeen) await LoadFinishedSeriesAsync(State.Profile, CancellationToken.None);
+    }
+
+    private LocalTitle[] sagaFilms = [];
+    private int sagaIndex = -1;
+    private async Task SelectSagaAsync(ChangeEventArgs args)
+    {
+        if (!int.TryParse(args.Value?.ToString(), out var index)) return;
+        sagaIndex = index;
+        sagaFilms = [];
+        if (index < 0 || index >= FilmTimeline.All.Length) return;
+        var profile = State.Profile;
+        var films = await FilmTimeline.All[index].ReadAsync(Catalog, profile.Language, CancellationToken.None);
+        if (index == sagaIndex && profile.Id == State.Profile.Id && profile.Language == State.Profile.Language)
+            sagaFilms = films.Select(item => LocalTitle.From(item, "movie")).ToArray();
+    }
+
     private bool IsCardSeen(LocalTitle title) => title.Type == "tv" ? finishedSeries.Contains(title.Id) : title.Type == "movie" && Seen(title);
     private static string ShortDate(string? value) => DateOnly.TryParse(value, out var date)
         ? date.ToString("d MMM", CultureInfo.GetCultureInfo("es-ES")) : "Fecha pendiente";
@@ -190,8 +217,10 @@ public sealed partial class Main
             return;
         }
         var ct = Start();
+        sagaFilms = [];
+        sagaIndex = -1;
         homeLoading = trending.Length == 0;
-        var library = LoadFinishedSeriesAsync(State.Profile, ct, onlyWatchlist: true);
+        var library = LoadFinishedSeriesAsync(State.Profile, ct, onlyWatchlist: !HideSeen);
         try
         {
             var home = await LoadHomeDataAsync(ct);
@@ -235,18 +264,32 @@ public sealed partial class Main
         await UpdateHeroAsync(operation?.Token ?? CancellationToken.None);
     }
 
+    private string? calendarDate;
     private async Task LoadCalendarAsync(CancellationToken ct)
     {
         var language = State.Profile.Language;
         var profile = State.Profile.Id;
-        var titles = State.FollowedSeries().Take(20).ToArray();
-        var details = await Task.WhenAll(titles.Select(async id =>
-            await OptionalAsync(() => Catalog.GetDetailAsync("tv", id, language, ct))));
-        if (ct.IsCancellationRequested || State.Profile.Id != profile) return;
-        upcoming = [.. details.Where(item => item?.NextEpisodeToAir is { } ep &&
-            DateOnly.TryParse(ep.AirDate, out var date) && date >= DateOnly.FromDateTime(DateTime.Today))
-            .OrderBy(item => item!.NextEpisodeToAir!.AirDate, StringComparer.Ordinal)
-            .Select(item => (LocalTitle.From(item!, "tv"), item!.NextEpisodeToAir!))];
+        var entries = new List<(LocalTitle Title, EpisodeSummary Episode)>();
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var followed = State.FollowedSeries().Distinct().ToArray();
+        foreach (var group in followed.Chunk(5))
+        {
+            var results = await Task.WhenAll(group.Select(async id =>
+            {
+                var detail = await OptionalAsync(() => Catalog.GetDetailAsync("tv", id, language, ct));
+                if (detail?.NextEpisodeToAir is not { } next) return Array.Empty<(LocalTitle, EpisodeSummary)>();
+                var season = await OptionalAsync(() => Catalog.GetSeasonAsync(id, next.SeasonNumber, language, ct));
+                var title = LocalTitle.From(detail, "tv");
+                return new[] { next }.Concat(season?.Episodes ?? [])
+                    .DistinctBy(ep => (ep.SeasonNumber, ep.EpisodeNumber))
+                    .Where(ep => DateOnly.TryParse(ep.AirDate, out var date) && date >= today)
+                    .Select(ep => (title, ep)).ToArray();
+            }));
+            if (ct.IsCancellationRequested || State.Profile.Id != profile) return;
+            entries.AddRange(results.SelectMany(x => x));
+        }
+        upcoming = entries.OrderBy(item => item.Episode.AirDate, StringComparer.Ordinal).ToArray();
+        calendarDate = null;
         await InvokeAsync(StateHasChanged);
     }
 
@@ -537,7 +580,7 @@ public sealed partial class Main
         {
             var segments = await IntroDb.FindAsync(query.ImdbId, query.MediaType, playingEpisode, ct);
             if (ct.IsCancellationRequested || session != playbackSession) return;
-            IntroSegment = segments.FirstOrDefault(item => item.Kind == "intro");
+            skipSegments = segments;
             await InvokeAsync(StateHasChanged);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException) { }
