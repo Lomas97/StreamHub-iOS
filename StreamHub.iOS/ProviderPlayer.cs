@@ -261,7 +261,12 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         windowPolicy = new ProviderWindowPolicy();
         browser.UIDelegate = windowPolicy;
         navigation = new ProviderNavigation(url,
-            code => documentStatus = code,
+            (code, host) =>
+            {
+                documentStatus = code;
+                if (code >= 400 && playback?.Rejected is { } reject)
+                    _ = reject(ProviderWindows.HttpIssue(host, code, framed));
+            },
             issue => { navigationIssue = issue; Report(issue); });
         browser.NavigationDelegate = navigation;
         var layout = new UIStackView(new UIView[] { controls, status, browser })
@@ -290,7 +295,7 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         documentStatus = null;
         navigationIssue = null;
         using var address = new NSUrl(url.AbsoluteUri);
-        using var request = url.IdnHost == "koddo.to"
+        using var request = url.IdnHost == "koddo.to" || ProviderWindows.CanFrame(url)
             ? new NSUrlRequest(address, NSUrlRequestCachePolicy.ReloadIgnoringLocalCacheData, 20)
             : new NSUrlRequest(address);
         browser.StopLoading();
@@ -396,7 +401,7 @@ internal sealed class ProviderWindowPolicy : WKUIDelegate
         WKNavigationAction navigationAction, WKWindowFeatures windowFeatures) => null;
 }
 
-internal sealed class ProviderNavigation(Uri origin, Action<int> status, Action<string> report) : WKNavigationDelegate
+internal sealed class ProviderNavigation(Uri origin, Action<int, Uri> status, Action<string> report) : WKNavigationDelegate
 {
     private readonly string host = origin.IdnHost;
     public bool Framed { get; set; }
@@ -421,12 +426,12 @@ internal sealed class ProviderNavigation(Uri origin, Action<int> status, Action<
 
     public override void DecidePolicy(WKWebView webView, WKNavigationResponse response, Action<WKNavigationResponsePolicy> decide)
     {
-        if (response.Response is NSHttpUrlResponse http && (response.IsForMainFrame ||
-            Framed && Uri.TryCreate(http.Url?.AbsoluteString, UriKind.Absolute, out var address) &&
-            ProviderWindows.Allows(origin, address)))
+        if (response.Response is NSHttpUrlResponse http &&
+            Uri.TryCreate(http.Url?.AbsoluteString, UriKind.Absolute, out var address) && address.Scheme == "https" &&
+            (response.IsForMainFrame || Framed && ProviderWindows.IsPlayerNavigation(origin, address)))
         {
-            status((int)http.StatusCode);
-            if (http.StatusCode >= 400) report($"{host} respondió HTTP {http.StatusCode}.");
+            status((int)http.StatusCode, address);
+            if (http.StatusCode >= 400) report(ProviderWindows.HttpIssue(address, (long)http.StatusCode, Framed));
         }
         decide(response.CanShowMimeType ? WKNavigationResponsePolicy.Allow : WKNavigationResponsePolicy.Cancel);
     }
