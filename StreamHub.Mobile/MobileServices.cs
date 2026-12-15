@@ -71,7 +71,8 @@ public static class MobileServices
             .RemoveAllLoggers();
         services.AddTransient<IMediaSourceProvider>(sp => sp.GetRequiredService<KoddoSource>());
         services.AddSingleton(Options.Create(new HDFullOptions()));
-        services.AddHttpClient("HDFullDomains", c => c.Timeout = TimeSpan.FromSeconds(12)).RemoveAllLoggers();
+        services.AddHttpClient("HDFullDomains", c => c.Timeout = TimeSpan.FromSeconds(12))
+            .ConfigurePrimaryHttpMessageHandler(CuevanaHttpTransport.CreateDirectory).RemoveAllLoggers();
         services.AddSingleton<IHDFullDomainProvider, HDFullDomainProvider>();
         services.AddSingleton<PhoneProfile>();
         services.AddSingleton<PhoneHDFullStore>();
@@ -84,7 +85,7 @@ public static class MobileServices
         foreach (var definition in DocumentedPlayerRoutes.WatchPages)
             services.AddTransient<IMediaSourceProvider>(_ => new WatchPageSource(definition));
         services.AddHttpClient<CuevanaPageSource>(client => client.Timeout = TimeSpan.FromSeconds(8))
-            .ConfigurePrimaryHttpMessageHandler(() => CuevanaHttpTransport.CreateFor(NativePageAddresses.CuevanaHost, useSecureDns: true))
+            .ConfigurePrimaryHttpMessageHandler(CuevanaHttpTransport.Create)
             .RemoveAllLoggers();
         services.AddTransient<IMediaSourceProvider>(sp => sp.GetRequiredService<CuevanaPageSource>());
         services.AddTransient<IMediaSourceProvider>(sp => new VidLinkEmbedSource(remote: sp.GetRequiredService<RemoteConfiguration>()));
