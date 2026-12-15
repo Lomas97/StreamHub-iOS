@@ -80,7 +80,7 @@ internal static class CuevanaHttpTransport
     }
 
     internal static readonly string[] PlayerHosts =
-        ["koddo.to", NativePageAddresses.CuevanaHost, "powvideo.org", "powwideo.org", "streamplay.to", "straemplay.org", "mxdrop.click", "vidmoly.biz"];
+        ["koddo.to", NativePageAddresses.CuevanaHost, "powvideo.org", "powwideo.org", "streamplay.to", "straemplay.org", "mxdrop.click", "vidmoly.biz", "flystream.net", "vivarium.st"];
 
     // Never route a player to an address that cannot authenticate its original HTTPS hostname.
     internal static async Task<IPAddress?> ResolveBrowserAddressAsync(string host, CancellationToken ct, IPAddress? lastGood = null)

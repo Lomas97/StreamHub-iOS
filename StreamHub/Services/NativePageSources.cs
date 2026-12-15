@@ -36,7 +36,7 @@ internal sealed class VivariumPageSource : IMediaSourceProvider
     }
 }
 
-internal sealed class CuevanaPageSource(HttpClient client) : IMediaSourceProvider
+internal sealed class CuevanaPageSource(HttpClient client, ITmdbClient? tmdb = null) : IMediaSourceProvider
 {
     private static readonly Uri Origin = new($"https://{NativePageAddresses.CuevanaHost}/");
     public string Id => NativePageAddresses.CuevanaId;
@@ -48,7 +48,7 @@ internal sealed class CuevanaPageSource(HttpClient client) : IMediaSourceProvide
     {
         if (!Supports(query.MediaType) || string.IsNullOrWhiteSpace(query.Year)) return [];
         var prefix = query.MediaType == "movie" ? "/pelicula/" : "/serie/";
-        var titles = query.SearchTitles();
+        var titles = await CuevanaPageMetadata.SearchTitlesAsync(query, tmdb, ct);
         var seen = new HashSet<Uri>();
         CuevanaRequestException? failure = null;
         foreach (var title in titles)
