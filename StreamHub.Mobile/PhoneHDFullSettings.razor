@@ -1,3 +1,4 @@
+@inject IHDFullDomainProvider DirectoryProvider
 @inject IHDFullClient Client
 @inject PhoneHDFullStore Store
 @inject LocalState State
@@ -12,6 +13,18 @@
 }
 @if (account?.ProtectedCookies is null || renew)
 {
+    <button type="button" class="m-outline" data-nav disabled="@busy" @onclick="RefreshDomains">Consultar dominios de HDFull</button>
+    @if (loginDomains.Count > 0)
+    {
+        <label for="hdfull-domain">Dominio para iniciar sesión</label>
+        <select id="hdfull-domain" class="m-input" data-nav disabled="@busy" @bind="loginHost">
+            <option value="">Dominio configurado</option>
+            @foreach (var domain in loginDomains)
+            {
+                <option value="@domain.IdnHost">@domain.IdnHost</option>
+            }
+        </select>
+    }
     <label class="m-form-field">Usuario de HDFull<input class="m-input" autocomplete="off" @bind="username" /></label>
     <label class="m-form-field">Contraseña<input type="password" class="m-input" autocomplete="off" @bind="password" /></label>
     <button class="m-primary" disabled="@busy" @onclick="Login">Vincular HDFull</button>
@@ -20,6 +33,16 @@
 <p role="status">@(busy ? "Consultando HDFull..." : message)</p>
 
 @code {
+    private IReadOnlyList<Uri> loginDomains = [];
+    private string loginHost = "";
+    private Task RefreshDomains() => Run(async () =>
+    {
+        loginHost = "";
+        password = "";
+        loginDomains = await DirectoryProvider.PublishedAsync();
+        if (loginDomains.Count == 0) message = "No se pudo confirmar ningún dominio en el directorio.";
+    });
+
     private StreamHub.Data.HDFullAccount? account;
     private string username = "", password = "", message = "";
     private bool busy, renew;
@@ -33,7 +56,7 @@
 
     private Task Login() => Run(async () =>
     {
-        await Client.SignInAsync(username, password);
+        await Client.SignInAsync(username, password, loginHost: loginHost);
         renew = false;
         message = "Sesión verificada.";
     });
