@@ -31,6 +31,7 @@
     <Compile Include="../StreamHub/Services/LibrarySyncTransport.cs" Link="Shared/LibrarySyncTransport.cs" />
     <Compile Include="../StreamHub/Services/PlaybackSegment.cs;../StreamHub/Services/IntroDbClient.cs" Link="Shared/%(Filename)%(Extension)" />
     <Compile Include="../StreamHub/Services/ITmdbClient.cs;../StreamHub/Services/TmdbClient.cs;../StreamHub/Services/TmdbOptions.cs;../StreamHub/Services/TmdbRequests.cs;../StreamHub/Services/MediaSourceContracts.cs;../StreamHub/Services/StreamResolver.cs;../StreamHub/Services/KoddoSource.cs;../StreamHub/Services/VidRiftSource.cs;../StreamHub/Services/DocumentedEmbedSources.cs;../StreamHub/Services/SubDlClient.cs;../StreamHub/Services/OpenSubtitlesClient.cs;../StreamHub/Services/CuevanaHttpTransport.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Content Include="../StreamHub/Components/Shared/SagaShelf.razor" Link="SagaShelf.razor" />
     <Content Include="../StreamHub/Components/Shared/MonthlyBrand.razor" Link="MonthlyBrand.razor" />
     <Content Include="../StreamHub/Components/Shared/UpdateStatus.razor" Link="UpdateStatus.razor" />
     <Content Include="../StreamHub/Components/Shared/UpdateNotice.razor" Link="UpdateNotice.razor" />
