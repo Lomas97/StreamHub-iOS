@@ -48,7 +48,7 @@ public sealed partial class Main
     private bool registerPlayer;
     private DotNetObjectReference<Main>? callback;
     private CancellationTokenSource? operation;
-    private PlaybackSegment? IntroSegment;
+    private PlaybackSegment[] skipSegments = [];
     private bool resetScroll;
     private string SubtitleLookupLanguage => preferredSubtitle == "off" ? "es" : preferredSubtitle;
     protected override async Task OnInitializedAsync()
@@ -141,7 +141,8 @@ public sealed partial class Main
                         ? TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, 120))
                         : TimeSpan.FromSeconds(25);
                 });
-                await Task.Delay(delay, ct);
+                if (delay.TotalSeconds > 25) await Task.Delay(delay, ct);
+                else await LibrarySync.WaitAsync(previousProfile, delay, ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -153,7 +154,11 @@ public sealed partial class Main
         var linkRevision = syncLinkRevision;
         var before = State.Profile;
         var id = before.Id;
-        var calendarBefore = view is "home" or "calendar" ? State.FollowedSeries().Take(20).ToArray() : null;
+        HashSet<(int Id, int? Season, int? Episode)> SeenEpisodes() =>
+            State.Recent.Where(x => x.Title.Type == "tv" && x.Percent >= 100)
+                .Select(x => (x.Title.Id, x.Season, x.Episode)).ToHashSet();
+        var seenBefore = view is "home" or "list" or "space" ? SeenEpisodes() : null;
+        var calendarBefore = view is "home" or "calendar" ? State.FollowedSeries().ToArray() : null;
         var result = await LibrarySync.SyncAsync(id, ct);
         if (result is null || ct.IsCancellationRequested || State.Profile.Id != id) return null;
         var profile = State.Profile;
@@ -175,11 +180,13 @@ public sealed partial class Main
             pendingSyncProfile = pending;
             syncStatus = result.Message;
         }
+        if (result.Succeeded && seenBefore is not null && !seenBefore.SetEquals(SeenEpisodes()))
+            await LoadFinishedSeriesAsync(profile, ct, onlyWatchlist: view == "home" && !HideSeen);
         if (statusChanged || profile != before ||
             (result.Succeeded && view is ("list" or "space" or "history" or "home" or "settings")))
             StateHasChanged();
         if (result.Succeeded && calendarBefore is not null && view is ("home" or "calendar") &&
-            !calendarBefore.SequenceEqual(State.FollowedSeries().Take(20)))
+            !calendarBefore.SequenceEqual(State.FollowedSeries()))
             await LoadCalendarAsync(ct);
         return linkRevision == syncLinkRevision ? result : null;
     }
@@ -473,7 +480,7 @@ public sealed partial class Main
         source = null;
         options = [];
         subtitles = [];
-        IntroSegment = null;
+        skipSegments = [];
         session = "";
     }
 
@@ -678,7 +685,8 @@ public sealed partial class Main
         var episode = playingEpisode;
         try
         {
-            var (found, subDlFailed) = await MobileSubtitleLookup.FindAsync(
+            var profileId = State.Profile.Id;
+            Task<(IReadOnlyList<SubtitleCue> Cues, bool PrimaryFailed)> SearchAsync(string language) => MobileSubtitleLookup.FindAsync(
                 token => UseSubDl ? SubDl.FindAsync(query, episode, token, language) : Task.FromResult<IReadOnlyList<SubtitleCue>>([]),
                 async token =>
                 {
@@ -686,6 +694,14 @@ public sealed partial class Main
                     var results = await OpenSubs.SearchAsync(query, episode, language, token);
                     return results.FirstOrDefault() is { } match ? await OpenSubs.DownloadAsync(match, token) : [];
                 }, ct);
+            var (found, subDlFailed) = await SearchAsync(language);
+            if (found.Count == 0 && language == "es" && LibrarySync.CanTranslate(profileId) &&
+                revision == subtitleRevision && playback == session)
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                var english = await SearchAsync("en");
+                found = await LibrarySync.TranslateAsync(profileId, english.Cues, ct);
+            }
             if (revision != subtitleRevision || playback != session) return;
             subtitles = found;
             if (showStatus)

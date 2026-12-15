@@ -36,9 +36,9 @@ internal sealed class VivariumPageSource : IMediaSourceProvider
     }
 }
 
-internal sealed class CuevanaPageSource(HttpClient client) : IMediaSourceProvider
+internal sealed class CuevanaPageSource(HttpClient client, ITmdbClient? tmdb = null) : IMediaSourceProvider
 {
-    private static readonly Uri Origin = new($"https://{NativePageAddresses.CuevanaHost}/");
+    private static Uri Origin => new($"https://{NativePageAddresses.CuevanaDomains.Current}/");
     public string Id => NativePageAddresses.CuevanaId;
     public string Name => "Cuevana (página)";
     public bool SearchesByTitle => true;
@@ -48,7 +48,7 @@ internal sealed class CuevanaPageSource(HttpClient client) : IMediaSourceProvide
     {
         if (!Supports(query.MediaType) || string.IsNullOrWhiteSpace(query.Year)) return [];
         var prefix = query.MediaType == "movie" ? "/pelicula/" : "/serie/";
-        var titles = query.SearchTitles();
+        var titles = await CuevanaPageMetadata.SearchTitlesAsync(query, tmdb, ct);
         var seen = new HashSet<Uri>();
         CuevanaRequestException? failure = null;
         foreach (var title in titles)
@@ -69,7 +69,7 @@ internal sealed class CuevanaPageSource(HttpClient client) : IMediaSourceProvide
                 if (query.MediaType == "movie" && CuevanaPageMetadata.MatchesMovie(document, titles, query.Year))
                 {
                     var playback = ReadPlayer(candidate, document);
-                    return [new(title, query.Year, candidate.AbsoluteUri, playback.Options)];
+                    return [new(title, query.Year, playback.Page!.AbsoluteUri, playback.Options)];
                 }
                 if (query.MediaType == "tv")
                 {
@@ -106,6 +106,7 @@ internal sealed class CuevanaPageSource(HttpClient client) : IMediaSourceProvide
 
     private SourcePlayback ReadPlayer(Uri page, string html)
     {
+        page = new UriBuilder(page) { Host = Origin.IdnHost }.Uri;
         var markup = HDFullHtml.VisibleMarkup(html);
         if (!HDFullHtml.Tags(markup, "div").Any(tag => tag.GetValueOrDefault("id") == "player") ||
             !HDFullHtml.Tags(markup, "li").Any(tag => tag.ContainsKey("data-server")))

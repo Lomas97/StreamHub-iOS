@@ -37,6 +37,7 @@ public sealed record LocalSyncTarget(string Profile, string Fingerprint);
 
 public sealed class LocalData
 {
+    public HashSet<int> HideSeenProfiles { get; set; } = [];
     public int ProfileId { get; set; } = 1;
     public List<LocalProfile> Profiles { get; set; } = [new(1, "Perfil")];
     public Dictionary<int, List<LocalTitle>> Lists { get; set; } = [];
@@ -167,6 +168,8 @@ public sealed class LocalState(string directory)
         finally { gate.Release(); }
     }
 
+    internal SemaphoreSlim LocalChange { get; } = new(0, 1);
+
     public Task ChangeAsync(Action<LocalData> edit) => ChangeAsync(edit, null);
 
     internal async Task<bool> ApplySyncAsync(int profile, Action<LocalData> edit, CancellationToken ct = default)
@@ -198,6 +201,7 @@ public sealed class LocalState(string directory)
                 edit(Data);
                 EnsureCollectionIdentities(Data);
                 await SaveAsync(Data);
+                if (LocalChange.CurrentCount == 0) LocalChange.Release();
             }
             catch
             {
