@@ -29,6 +29,13 @@ internal static class MauiProgram
             edition, "ios", Microsoft.Maui.ApplicationModel.AppInfo.Current.Version,
             Microsoft.Maui.ApplicationModel.AppInfo.Current.BuildString, typeof(MauiProgram).Assembly,
             uri => Microsoft.Maui.ApplicationModel.Launcher.Default.TryOpenAsync(uri));
+        var hdfullAccount = Path.Combine(NSBundle.MainBundle.BundlePath, "streamhub-hdfull-default.json");
+        if (File.Exists(hdfullAccount))
+        {
+            var options = new HDFullOptions();
+            options.LoadDefaultAccount(hdfullAccount);
+            builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(options));
+        }
         builder.Services.AddSingleton<IDeviceSecrets, KeychainSecrets>();
         builder.Services.AddSingleton<IProviderPlayer, ProviderPlayer>();
         builder.Services.AddSingleton<IPairingScanner, PairingScanner>();

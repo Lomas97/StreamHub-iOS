@@ -169,11 +169,43 @@ internal sealed class NativeMediaController(AVPlayer player, double resumeSecond
 internal sealed class ProviderView(Uri url, string title, ProviderPlayback? playback) : UIViewController
 {
     private WKWebView? browser;
+    private ProviderWindows.LocalPlayer? localPlayer;
     private bool framed = ProviderWindows.PreferFrame(url);
     private ProviderNavigation? navigation;
     private WKUIDelegate? windowPolicy;
     private UILabel? status;
+    private string? documentHost;
     private int? documentStatus;
+    // Only a fixed state enum crosses the frame boundary. No native bridge, DOM text or source URLs.
+    private const string FrameState = """
+        (() => {
+            const hosts = ['streamplay.to','straemplay.org','powvideo.org','powwideo.org'];
+            if (self === top) {
+                if (location.href !== 'about:blank' && location.hostname !== '127.0.0.1') return;
+                addEventListener('message', e => {
+                    if (e.source !== document.querySelector('iframe')?.contentWindow ||
+                        !hosts.some(h => e.origin === 'https://' + h)) return;
+                    if (['sin-video','no-encontrado','error-video','cargando','listo','reproduciendo','marco-interno'].includes(e.data))
+                        document.documentElement.dataset.streamhubFrame = e.data;
+                });
+                return;
+            }
+            if (parent !== top || !hosts.includes(location.hostname)) return;
+            let previous;
+            const sample = () => {
+                const v = document.querySelector('video');
+                const state = v ? v.error ? 'error-video' : v.readyState < 2 ? 'cargando' :
+                    v.paused ? 'listo' : 'reproduciendo' :
+                    /\bnot found\b/i.test(document.body?.innerText?.slice(0,500) || '') ? 'no-encontrado' :
+                    document.querySelector('iframe') ? 'marco-interno' : 'sin-video';
+                if (state !== previous) parent.postMessage(state, '*');
+                previous = state;
+            };
+            sample();
+            const timer = setInterval(sample, 1500);
+            addEventListener('pagehide', () => clearInterval(timer), {once:true});
+        })();
+        """;
     private string? navigationIssue;
     private NSTimer? monitor;
     private double lastPosition = -1;
@@ -186,9 +218,13 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         var root = View!;
         root.BackgroundColor = UIColor.Black;
         var close = UIButton.FromType(UIButtonType.System);
-        close.SetTitle("Volver", UIControlState.Normal);
+        close.SetTitle("‹", UIControlState.Normal);
+        close.AccessibilityLabel = "Volver";
+        close.TitleLabel!.Font = UIFont.SystemFontOfSize(31);
+        close.WidthAnchor.ConstraintEqualTo(44).Active = true;
         close.TouchUpInside += (_, _) => DismissViewController(true, null);
-        var heading = new UILabel { Text = title, TextColor = UIColor.White, TextAlignment = UITextAlignment.Center,
+        var heading = new UILabel { Text = playback?.Title ?? title, TextColor = UIColor.White, TextAlignment = UITextAlignment.Left,
+            Font = UIFont.SystemFontOfSize(16, UIFontWeight.Semibold),
             LineBreakMode = UILineBreakMode.TailTruncation };
         heading.SetContentCompressionResistancePriority((float)UILayoutPriority.DefaultLow, UILayoutConstraintAxis.Horizontal);
         var controls = new UIStackView(new UIView[] { close, heading }) { Distribution = UIStackViewDistribution.Fill, Spacing = 6 };
@@ -203,37 +239,14 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             picker.WidthAnchor.ConstraintEqualTo(44).Active = true;
             controls.AddArrangedSubview(picker);
         }
-        var check = UIButton.FromType(UIButtonType.System);
-        check.SetTitle("Diagnóstico", UIControlState.Normal);
-        check.AccessibilityLabel = "Copiar diagnóstico del reproductor";
-        check.TouchUpInside += (_, _) => CopyDiagnostics();
-        controls.AddArrangedSubview(check);
-        if (ProviderWindows.CanFrame(url))
-        {
-            var switcher = UIButton.FromType(UIButtonType.System);
-            void UpdateLabel() => switcher.SetTitle(framed ? "Usar visor" : "Usar marco", UIControlState.Normal);
-            UpdateLabel();
-            switcher.TouchUpInside += (_, _) =>
-            {
-                framed = !framed;
-                UpdateLabel();
-                LoadProvider();
-            };
-            controls.AddArrangedSubview(switcher);
-        }
-        else if (url.IdnHost is "koddo.to" or "flystream.net" or "vivarium.st")
-        {
-            var retry = UIButton.FromType(UIButtonType.System);
-            retry.SetTitle("Recargar", UIControlState.Normal);
-            retry.TouchUpInside += (_, _) => LoadProvider();
-            controls.AddArrangedSubview(retry);
-        }
-        foreach (var button in controls.ArrangedSubviews.OfType<UIButton>())
-        {
-            if (button.TitleLabel is not { } label) continue;
-            label.AdjustsFontSizeToFitWidth = true;
-            label.MinimumScaleFactor = 0.75f;
-        }
+        var more = UIButton.FromType(UIButtonType.System);
+        more.SetTitle("•••", UIControlState.Normal);
+        more.AccessibilityLabel = "Opciones del reproductor";
+        more.WidthAnchor.ConstraintEqualTo(44).Active = true;
+        more.TouchUpInside += (_, _) => ShowOptions(more);
+        controls.AddArrangedSubview(more);
+        controls.TintColor = UIColor.FromRGB(137, 240, 192);
+        controls.BackgroundColor = UIColor.FromRGB(20, 25, 32);
         status = new UILabel { TextColor = UIColor.White, Lines = 2, TextAlignment = UITextAlignment.Center, Hidden = true };
         // This browser has no Blazor script bridge and shares no website data with the application's WebView.
         using var config = new WKWebViewConfiguration
@@ -244,8 +257,16 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             AllowsPictureInPictureMediaPlayback = true
         };
         config.Preferences.JavaScriptCanOpenWindowsAutomatically = false;
-        config.UserContentController.AddUserScript(new WKUserScript(new NSString(ProviderWindows.BlockPopups),
-            WKUserScriptInjectionTime.AtDocumentStart, false));
+        if (ProviderWindows.DesktopEmbed(url))
+        {
+            // Keep WKUIDelegate and navigation policy in charge of all new windows.
+            config.DefaultWebpagePreferences = new WKWebpagePreferences { PreferredContentMode = WKContentMode.Desktop };
+            config.UserContentController.AddUserScript(new WKUserScript(new NSString(FrameState),
+                WKUserScriptInjectionTime.AtDocumentEnd, false));
+        }
+        else
+            config.UserContentController.AddUserScript(new WKUserScript(new NSString(ProviderWindows.BlockPopups),
+                WKUserScriptInjectionTime.AtDocumentStart, false));
         if (OperatingSystem.IsIOSVersionAtLeast(16))
             config.Preferences.ElementFullscreenEnabled = true;
         config.UserContentController.AddUserScript(new WKUserScript(new NSString(ProviderPagePresentation.FitViewport),
@@ -261,7 +282,13 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         windowPolicy = new ProviderWindowPolicy();
         browser.UIDelegate = windowPolicy;
         navigation = new ProviderNavigation(url,
-            code => documentStatus = code,
+            (code, host) =>
+            {
+                documentHost = host.IdnHost;
+                documentStatus = code;
+                if (code >= 400 && playback?.Rejected is { } reject)
+                    _ = reject(ProviderWindows.HttpIssue(host, code, framed));
+            },
             issue => { navigationIssue = issue; Report(issue); });
         browser.NavigationDelegate = navigation;
         var layout = new UIStackView(new UIView[] { controls, status, browser })
@@ -277,25 +304,70 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             layout.BottomAnchor.ConstraintEqualTo(guide.BottomAnchor),
             layout.LeadingAnchor.ConstraintEqualTo(guide.LeadingAnchor),
             layout.TrailingAnchor.ConstraintEqualTo(guide.TrailingAnchor),
-            controls.HeightAnchor.ConstraintEqualTo(42)
+            controls.HeightAnchor.ConstraintEqualTo(48)
         });
         LoadProvider();
         if (playback is not null) monitor = NSTimer.CreateRepeatingScheduledTimer(TimeSpan.FromSeconds(4), _ => SamplePlayback());
+    }
+
+    private void ShowOptions(UIButton anchor)
+    {
+        var menu = UIAlertController.Create(title, null, UIAlertControllerStyle.ActionSheet);
+        if (playback?.OpenPanel is { } openPanel)
+        {
+            void Open(string panel)
+            {
+                BeginInvokeOnMainThread(() => PresentingViewController?.DismissViewController(true, () => { _ = openPanel(panel); }));
+            }
+            if (playback.HasEpisodes) menu.AddAction(UIAlertAction.Create("Episodios", UIAlertActionStyle.Default, _ => Open("episodes")));
+            menu.AddAction(UIAlertAction.Create("Cambiar servidor", UIAlertActionStyle.Default, _ => Open("sources")));
+        }
+        if (ProviderWindows.CanFrame(url))
+            menu.AddAction(UIAlertAction.Create(framed ? "Usar visor" : "Usar marco", UIAlertActionStyle.Default, _ =>
+            {
+                framed = !framed;
+                LoadProvider();
+            }));
+        else if (url.IdnHost is "koddo.to" or "flystream.net" or "vivarium.st")
+            menu.AddAction(UIAlertAction.Create("Recargar", UIAlertActionStyle.Default, _ => LoadProvider()));
+
+        menu.AddAction(UIAlertAction.Create("Copiar diagnóstico", UIAlertActionStyle.Default, _ => CopyDiagnostics()));
+        menu.AddAction(UIAlertAction.Create("Cancelar", UIAlertActionStyle.Cancel, null));
+        if (menu.PopoverPresentationController is { } popover)
+        {
+            popover.SourceView = anchor;
+            popover.SourceRect = anchor.Bounds;
+        }
+        PresentViewController(menu, true, null);
     }
 
     private void LoadProvider()
     {
         if (browser is null) return;
         if (status is not null) status.Hidden = true;
+        documentHost = null;
         documentStatus = null;
         navigationIssue = null;
         using var address = new NSUrl(url.AbsoluteUri);
-        using var request = url.IdnHost == "koddo.to"
+        using var request = url.IdnHost == "koddo.to" || ProviderWindows.CanFrame(url)
             ? new NSUrlRequest(address, NSUrlRequestCachePolicy.ReloadIgnoringLocalCacheData, 20)
             : new NSUrlRequest(address);
         browser.StopLoading();
         if (navigation is not null) navigation.Framed = framed;
-        if (framed && ProviderWindows.Frame(url) is { } frame) browser.LoadHtmlString(frame, null);
+        if (framed && ProviderWindows.DesktopEmbed(url))
+        {
+            try { localPlayer ??= new ProviderWindows.LocalPlayer(url); }
+            catch (System.Net.Sockets.SocketException)
+            {
+                Report("No se pudo iniciar el marco local del reproductor.");
+                return;
+            }
+            if (navigation is not null) navigation.LocalPlayer = localPlayer.Address;
+            using var localAddress = new NSUrl(localPlayer.Address.AbsoluteUri);
+            using var localRequest = new NSUrlRequest(localAddress);
+            browser.LoadRequest(localRequest);
+        }
+        else if (framed && ProviderWindows.Frame(url) is { } frame) browser.LoadHtmlString(frame, null);
         else browser.LoadRequest(request);
     }
 
@@ -308,6 +380,8 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         monitor = null;
         SamplePlayback();
         browser?.StopLoading();
+        localPlayer?.Dispose();
+        localPlayer = null;
         if (browser is not null) browser.NavigationDelegate = null;
         if (browser is not null) browser.UIDelegate = null;
         navigation?.Dispose();
@@ -369,7 +443,9 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
                 const video = videos.find(v => !v.paused && v.readyState > 1) || videos.find(v => v.readyState > 0) || videos[0];
                 const url = video?.currentSrc || '';
                 const path = url.split(/[?#]/, 1)[0];
-                return JSON.stringify({ frames: document.querySelectorAll('iframe').length, videos: videos.length,
+                return JSON.stringify({ interior: document.documentElement.dataset.streamhubFrame ?? null,
+                    noEncontrado: !videos.length && /\bnot found\b/i.test(document.body?.innerText?.slice(0,500) || ''),
+                    frames: document.querySelectorAll('iframe').length, videos: videos.length,
                     segundos: video ? Math.floor(video.currentTime) : null, estado: video?.readyState ?? null,
                     pausado: video?.paused ?? null, errorVideo: video?.error?.code ?? null,
                     fuente: url.startsWith('blob:') ? 'blob' : /\.m3u8$/i.test(path) ? 'hls'
@@ -383,7 +459,7 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             var media = result is NSString message && error is null ? message.ToString() : "sin datos WebKit";
             var routes = string.Join(", ", AVAudioSession.SharedInstance().CurrentRoute.Outputs.Select(output => output.PortType.ToString()));
             UIPasteboard.General.String = $"StreamHub iOS {NSBundle.MainBundle.ObjectForInfoDictionary("CFBundleShortVersionString")}\n" +
-                $"Proveedor: {title}\nModo: {(framed ? "marco" : "visor")}\nHost: {url.IdnHost}\nHTTP: {documentStatus?.ToString() ?? "sin respuesta"}\n" +
+                $"Proveedor: {title}\nModo: {(framed ? "marco" : "visor")}\nHost: {url.IdnHost}\nDestino: {documentHost ?? "sin respuesta"}\nHTTP: {documentStatus?.ToString() ?? "sin respuesta"}\n" +
                 $"Navegación: {navigationIssue ?? "sin error de documento"}\nSalida de audio iOS: {routes}\nVídeo: {media}";
             Report("Diagnóstico copiado.");
         });
@@ -396,10 +472,11 @@ internal sealed class ProviderWindowPolicy : WKUIDelegate
         WKNavigationAction navigationAction, WKWindowFeatures windowFeatures) => null;
 }
 
-internal sealed class ProviderNavigation(Uri origin, Action<int> status, Action<string> report) : WKNavigationDelegate
+internal sealed class ProviderNavigation(Uri origin, Action<int, Uri> status, Action<string> report) : WKNavigationDelegate
 {
     private readonly string host = origin.IdnHost;
     public bool Framed { get; set; }
+    public Uri? LocalPlayer { get; set; }
     public override void DecidePolicy(WKWebView webView, WKNavigationAction action, Action<WKNavigationActionPolicy> decide)
     {
         var target = action.TargetFrame;
@@ -407,6 +484,11 @@ internal sealed class ProviderNavigation(Uri origin, Action<int> status, Action<
         if (target is null)
         {
             decide(WKNavigationActionPolicy.Cancel);
+            return;
+        }
+        if (target.MainFrame && Framed && LocalPlayer is { } local && url?.AbsoluteString == local.AbsoluteUri)
+        {
+            decide(WKNavigationActionPolicy.Allow);
             return;
         }
         if (target.MainFrame && !(url?.AbsoluteString == "about:blank" && Framed) &&
@@ -421,12 +503,12 @@ internal sealed class ProviderNavigation(Uri origin, Action<int> status, Action<
 
     public override void DecidePolicy(WKWebView webView, WKNavigationResponse response, Action<WKNavigationResponsePolicy> decide)
     {
-        if (response.Response is NSHttpUrlResponse http && (response.IsForMainFrame ||
-            Framed && Uri.TryCreate(http.Url?.AbsoluteString, UriKind.Absolute, out var address) &&
-            ProviderWindows.Allows(origin, address)))
+        if (response.Response is NSHttpUrlResponse http &&
+            Uri.TryCreate(http.Url?.AbsoluteString, UriKind.Absolute, out var address) && address.Scheme == "https" &&
+            (response.IsForMainFrame || Framed && ProviderWindows.IsPlayerNavigation(origin, address)))
         {
-            status((int)http.StatusCode);
-            if (http.StatusCode >= 400) report($"{host} respondió HTTP {http.StatusCode}.");
+            status((int)http.StatusCode, address);
+            if (http.StatusCode >= 400) report(ProviderWindows.HttpIssue(address, (long)http.StatusCode, Framed));
         }
         decide(response.CanShowMimeType ? WKNavigationResponsePolicy.Allow : WKNavigationResponsePolicy.Cancel);
     }
