@@ -1,3 +1,4 @@
+using System.IO;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -21,7 +22,9 @@ internal static class NativePageAddresses
 
     internal const string VivariumId = "vivarium-pagina";
     internal const string CuevanaId = "cuevana-pagina";
-    internal const string CuevanaHost = "cuevana3n.pro";
+    internal const string CuevanaHost = "cuevana3q.pro";
+    internal static readonly CuevanaDomainCache CuevanaDomains = new(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamHub", "cuevana-host.txt"));
 
     internal static Uri? Vivarium(int id, string? title, string? originalTitle, int? season, int? episode)
     {
@@ -34,8 +37,7 @@ internal static class NativePageAddresses
             ? new Uri(FormattableString.Invariant($"https://vivarium.st/s/{slug}-{id}?w=1&s={season}&e={episode}")) : null;
     }
 
-    internal static bool IsCuevana(Uri uri) => uri.Scheme == "https" && uri.IdnHost == CuevanaHost &&
-        uri.IsDefaultPort && uri.UserInfo.Length == 0;
+    internal static bool IsCuevana(Uri uri) => CuevanaDomains.Accepts(uri);
 
     private static string Slug(string? title)
     {
@@ -43,5 +45,68 @@ internal static class NativePageAddresses
         var letters = string.Concat(title.Normalize(NormalizationForm.FormD)
             .Where(character => CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark));
         return Regex.Replace(letters.ToLowerInvariant().Replace("'", "").Replace("’", ""), "[^a-z0-9]+", "-").Trim('-');
+    }
+}
+
+internal sealed class CuevanaDomainCache(string file)
+{
+    private readonly object gate = new();
+    private string? current;
+    internal string Current
+    {
+        get { lock (gate) return current ??= Read(); }
+    }
+
+    private static bool ValidHost(string host) =>
+        Regex.IsMatch(host, @"\Acuevana3[a-z]\.pro\z", RegexOptions.CultureInvariant);
+
+    internal static bool IsCandidate(Uri uri) => uri is
+        { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0, Fragment.Length: 0 } &&
+        ValidHost(uri.IdnHost);
+
+    internal bool Accepts(Uri uri)
+    {
+        if (!IsCandidate(uri)) return false;
+        lock (gate)
+        {
+            if (uri.IdnHost == NativePageAddresses.CuevanaHost || uri.IdnHost == Current) return true;
+            // Big Picture and its local server run in separate processes.
+            if (uri.IdnHost != Read()) return false;
+            current = uri.IdnHost;
+            return true;
+        }
+    }
+
+    private string Read()
+    {
+        try
+        {
+            if (File.Exists(file) && new FileInfo(file).Length <= 64)
+            {
+                var value = File.ReadAllText(file).Trim();
+                if (ValidHost(value)) return value;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { System.Diagnostics.Trace.TraceWarning("Cuevana: caché inaccesible ({0}).", ex.GetType().Name); }
+        return NativePageAddresses.CuevanaHost;
+    }
+
+    internal void Remember(string host)
+    {
+        if (!ValidHost(host)) throw new ArgumentException("Dominio no permitido.", nameof(host));
+        lock (gate)
+        {
+            current = host;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                var temporary = file + "." + Guid.NewGuid().ToString("N");
+                File.WriteAllText(temporary, host);
+                File.Move(temporary, file, true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { System.Diagnostics.Trace.TraceWarning("Cuevana: dominio solo en memoria ({0}).", ex.GetType().Name); }
+        }
     }
 }

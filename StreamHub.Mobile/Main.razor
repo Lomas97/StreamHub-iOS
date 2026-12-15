@@ -126,24 +126,24 @@ else
                             <MobileShelf @key="section" Title="Mi lista" Items="@PendingLibraryItems.Take(18).ToArray()" Selected="OpenCardAsync" Seen="IsCardSeen" />
                             break;
                         case "personal":
-                            <MobileShelf @key="section" Title="Para ti" Items="@recommendations" Selected="OpenCardAsync" Seen="IsCardSeen" />
+                            <MobileShelf @key="section" Title="Para ti" Items="@VisibleHome(recommendations)" Selected="OpenCardAsync" Seen="IsCardSeen" />
                             break;
                         case "trending":
-                            <MobileShelf @key="section" Title="Tendencias" Items="@trending" Selected="OpenCardAsync" Seen="IsCardSeen" />
+                            <MobileShelf @key="section" Title="Tendencias" Items="@VisibleHome(trending)" Selected="OpenCardAsync" Seen="IsCardSeen" />
                             break;
                         case "top":
                             <MobileShelf @key="section" Title="Top 10 de la semana" Items="@trending.Take(10).ToArray()" Selected="OpenCardAsync" Ranked="true" />
                             break;
                         case "newmovies":
-                            <MobileShelf @key="section" Title="Películas populares" Items="@movies" Selected="OpenCardAsync" Seen="IsCardSeen" />
+                            <MobileShelf @key="section" Title="Películas populares" Items="@VisibleHome(movies)" Selected="OpenCardAsync" Seen="IsCardSeen" />
                             break;
                         case "newtv":
-                            <MobileShelf @key="section" Title="Series populares" Items="@shows" Selected="OpenCardAsync" />
+                            <MobileShelf @key="section" Title="Series populares" Items="@VisibleHome(shows)" Selected="OpenCardAsync" />
                             break;
                     }
                 }
                 @if (documentaries.Length > 0)
-                { <MobileShelf Title="Documentales" Items="@documentaries" Selected="OpenCardAsync" ViewAll="OpenDocumentariesAsync" /> }
+                { <MobileShelf Title="Documentales" Items="@VisibleHome(documentaries)" Selected="OpenCardAsync" ViewAll="OpenDocumentariesAsync" /> }
                 else if (!homeLoading)
                 { <section class="m-section"><button class="m-outline" @onclick="OpenDocumentariesAsync">Explorar documentales</button></section> }
                 @if (upcoming.Length > 0) { @Calendar(true) }
@@ -160,6 +160,8 @@ else
                     </div></section>
                 }
                 <MobileShelf Title="De la misma colección" Items="@collection" Selected="OpenCardAsync" />
+                <StreamHub.Components.Shared.SagaShelf @key="(State.Profile.Id, State.Profile.Language)" Language="@State.Profile.Language" ShowMovies="ShowSaga" />
+                @if (sagaFilms.Length > 0) { <MobileShelf Items="@sagaFilms" Selected="OpenCardAsync" Seen="IsCardSeen" /> }
                 break;
 
             case "movie":
@@ -238,9 +240,9 @@ else
                 @if (detail is not null)
                 {
                     var item = LocalTitle.From(detail, detailType);
-                    <section class="m-hero m-detail-hero">
+                    <section @key="(item.Type, item.Id)" class="m-hero m-detail-hero">
                         <div class="m-hero-art">
-                            @if (Art(item.Backdrop ?? item.Poster, "w780") is { } backdrop) { <img src="@backdrop" alt="" fetchpriority="high" /> }
+                            @if (Art(item.Backdrop ?? item.Poster, "w780") is { } backdrop) { <img src="@backdrop" alt="" fetchpriority="high" data-detail-art /> }
                         </div>
                         <div class="m-hero-copy">
                             @if (detailLogo is not null) { <h1 class="m-logo-title"><img src="@detailLogo" alt="@item.Name" /></h1> }
@@ -438,6 +440,22 @@ else
         <button aria-current="@(ActiveTab == "space" ? "page" : null)" @onclick='() => NavigateAsync("space")'><MobileIcon Name="person" />Mi espacio</button>
     </nav>
     @if (sheet is not null) { @SheetMarkup() }
+    @if (previewTitle is not null)
+    {
+        <div class="m-overlay m-preview" @onkeydown='e => { if (e.Key == "Escape") ClosePreview(); }'>
+            <button type="button" class="m-overlay-scrim" aria-label="Cerrar avance" @onclick="ClosePreview"></button>
+            <section class="m-sheet" role="dialog" aria-modal="true" aria-label="Avance">
+                <header><h2>@previewTitle</h2><button class="m-circle" @onclick="ClosePreview" aria-label="Cerrar"><MobileIcon Name="close" /></button></header>
+                @if (previewKey is not null)
+                {
+                    <iframe title="Avance" src="@($"https://www.youtube-nocookie.com/embed/{previewKey}?playsinline=1&autoplay=1&mute=1&rel=0")"
+                            sandbox="allow-scripts allow-same-origin allow-presentation" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>
+                    <button class="m-text-button" @onclick="FullPreviewAsync">Ver en el visor de tráileres</button>
+                }
+                else { <p role="status">@(previewWork is null ? "No hay un avance disponible." : "Buscando avance…")</p> }
+            </section>
+        </div>
+    }
 </div>
 }
 
@@ -470,10 +488,24 @@ else
     </div>;
     private RenderFragment Calendar(bool shelf) => @<section class="m-section">
         @if (shelf) { <header class="m-section-title"><h2>Próximos episodios</h2><button class="m-text-button" @onclick="OpenCalendarAsync">Ver calendario</button></header> }
-        @foreach (var (title, entry) in upcoming.Take(shelf ? 4 : 30))
+        @if (!shelf && upcoming.Length > 0)
         {
-            <button class="m-row m-calendar-row" @onclick="() => OpenAsync(title, entry.SeasonNumber)">
-                <span class="m-calendar-date">@ShortDate(entry.AirDate)</span>
+            <div class="m-dates" aria-label="Fechas de emisión">
+                <button aria-pressed="@(calendarDate is null ? "true" : "false")" @onclick="() => calendarDate = null">Todas</button>
+                @foreach (var day in upcoming.Select(e => e.Episode.AirDate).Distinct())
+                {
+                    <button aria-pressed="@(calendarDate == day ? "true" : "false")" @onclick="() => calendarDate = day">
+                        <b>@DateOnly.Parse(day!).ToString("ddd", System.Globalization.CultureInfo.GetCultureInfo("es-ES"))</b>
+                        @ShortDate(day)
+                    </button>
+                }
+            </div>
+        }
+        @foreach (var (title, entry) in shelf ? upcoming.DistinctBy(e => e.Title.Id).Take(4) : upcoming.Where(e => calendarDate is null || e.Episode.AirDate == calendarDate))
+        {
+            <button class="m-row m-calendar-row" @onclick="() => OpenAsync(title, entry.SeasonNumber, entry.EpisodeNumber)">
+                @if (Art(title.Poster, "w185") is { } poster) { <img src="@poster" alt="" width="44" height="66" style="border-radius:8px;object-fit:cover" loading="lazy" /> }
+                <span class="m-calendar-date" style="color:#85ebcd;font-weight:700">@ShortDate(entry.AirDate)</span>
                 <span><strong>@title.Name</strong><small>T@(entry.SeasonNumber) · E@(entry.EpisodeNumber) · @entry.Name</small></span>
                 <MobileIcon Name="right" />
             </button>
@@ -516,8 +548,11 @@ else
                     <button class="m-circle" aria-label="Reproducir o pausar" data-m-player="play"><MobileIcon Name="play" /></button>
                     <button class="m-circle" aria-label="Avanzar diez segundos" data-m-player="10">+10</button>
                     <button class="m-circle" aria-label="Pantalla completa" data-m-player="full"><MobileIcon Name="expand" /></button>
-                    <button class="m-outline m-skip" type="button" hidden data-m-skip data-m-start="@IntroSegment?.Start.ToString(CultureInfo.InvariantCulture)"
-                            data-m-end="@IntroSegment?.End.ToString(CultureInfo.InvariantCulture)">Saltar introducción</button>
+                    @foreach (var part in skipSegments)
+                    {
+                        <button class="m-outline m-skip" type="button" hidden data-m-skip data-m-start="@part.Start.ToString(CultureInfo.InvariantCulture)"
+                                data-m-end="@part.End.ToString(CultureInfo.InvariantCulture)">Saltar @(part.Kind switch { "intro" => "introducción", "recap" => "resumen", _ => "créditos" })</button>
+                    }
                 </div>
             </div>
         }
@@ -534,8 +569,8 @@ else
                             @onclick="OpenNativeAsync"><MobileIcon Name="tv" /></button>
                 }
             }
-            <button class="m-outline m-source-choice" @onclick='() => sheet = "sources"'>
-                <span>@(source is { } selected ? SourceName(selected) : "Reproductor")</span><MobileIcon Name="settings" />
+            <button class="m-outline m-source-choice" @onclick="OpenSourceSheet">
+                <span>@(source is { } selected ? $"{LanguageLabel(selected)} · {SourceName(selected)}" : "Reproductor")</span><MobileIcon Name="settings" />
             </button>
             @if (detailType == "tv")
             { <button class="m-circle" aria-label="Siguiente episodio" @onclick="NextEpisodeAsync"><MobileIcon Name="next" /></button> }
@@ -558,16 +593,36 @@ else
             </header>
             @if (options.Length > 0)
             {
-                <h3>Proveedor y servidor</h3>
-                @for (var i = 0; i < options.Length; i++)
+                @if (sourceIssue is not null) { <p class="m-source-error" role="status">@sourceIssue Elige otra versión.</p> }
+                @if (hdfullIssue is not null) { <p class="m-source-error" role="status">@hdfullIssue</p> }
+                <div class="m-pills m-source-tabs" aria-label="Filtrar por idioma">
+                    <button class="m-pill" aria-pressed="@(sourceGroup == "" ? "true" : "false")" @onclick='() => sourceGroup = ""'>Todos · @options.Length</button>
+                    @foreach (var group in Groups)
+                    {
+                        var count = options.Count(o => GroupFor(o) == group.Code);
+                        @if (count > 0)
+                        {
+                            <button class="m-pill" aria-pressed="@(sourceGroup == group.Code ? "true" : "false")" @onclick="() => sourceGroup = group.Code">@group.Label · @count</button>
+                        }
+                    }
+                </div>
+                @foreach (var group in Groups.OrderByDescending(g => g.Code == preferredAudio))
                 {
-                    var index = i;
-                    var option = options[index];
-                    <button class="m-row" aria-pressed="@(sourceIndex == index ? "true" : "false")" @onclick="() => ChangeSource(index)">
-                        <MobileIcon Name="tv" /><span><strong>@SourceName(option)</strong>
-                            <small>@string.Join(" · ", new[] { PlaybackLanguage.HasVersionAudio(option) ? option.Audio : "Idioma por confirmar", option.Quality }.Where(value => !string.IsNullOrWhiteSpace(value)))</small></span>
-                        <MobileIcon Name="@(sourceIndex == index ? "check" : "right")" />
-                    </button>
+                    if (sourceGroup != "" && group.Code != sourceGroup) continue;
+                    var matches = options.Select((item,index) => (item,index)).Where(x => GroupFor(x.item) == group.Code)
+                        .OrderBy(x => x.item.Url is { } address && rejected.ContainsKey(address)).ToArray();
+                    if (matches.Length == 0) continue;
+                    <h3>@(group.Code == "server" ? "Idioma en el servidor" : group.Label)</h3>
+                    @foreach (var (option,index) in matches)
+                    {
+                        var issue = option.Url is { } url ? rejected.GetValueOrDefault(url) : null;
+                        var info = string.Join(" · ", new[] { option.Quality, option.Subtitles, issue }.Where(v => !string.IsNullOrWhiteSpace(v)));
+                        <button class="m-row m-source-row" aria-pressed="@(sourceIndex == index ? "true" : "false")" @onclick="() => ChangeSource(index)">
+                            <MobileIcon Name="tv" /><span><strong>@SourceName(option)</strong>
+                            @if (info.Length > 0) { <small>@info</small> }</span>
+                            <MobileIcon Name="@(sourceIndex == index ? "check" : "right")" />
+                        </button>
+                    }
                 }
                 @if (source?.Mode == PlaybackMode.Direct)
                 {
@@ -646,6 +701,7 @@ else
         </details>
         <details class="m-setting">
             <summary>Apariencia <MobileIcon Name="expand" /></summary>
+            <label class="m-switch">Ocultar títulos vistos en Inicio <input type="checkbox" checked="@HideSeen" @onchange="ToggleHomeSeenAsync" /></label>
             <label class="m-switch">Reducir animaciones <input type="checkbox" checked="@ReducedMotion" @onchange="ReduceMotionAsync" /></label>
         </details>
         <details class="m-setting">

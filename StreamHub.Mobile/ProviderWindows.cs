@@ -16,7 +16,16 @@ public static class ProviderWindows
         """;
 
     public static bool CanFrame(Uri url) => NativePageAddresses.IsHDFullPlayer(url);
-    public static bool PreferFrame(Uri url) => CanFrame(url) && url.IdnHost != "streamtape.com";
+    public static bool DesktopEmbed(Uri url) => CanFrame(url) && url.IdnHost is "streamplay.to" or "powvideo.org" or "powwideo.org";
+    public static bool PreferFrame(Uri url) => DesktopEmbed(url) || (CanFrame(url) && url.IdnHost == "hqq.tv");
+
+    // Match only the player document (including its known redirects), never ad scripts.
+    public static bool IsPlayerNavigation(Uri origin, Uri destination) =>
+        CanFrame(origin) && Allows(origin, destination) && origin.AbsolutePath == destination.AbsolutePath;
+
+    public static string HttpIssue(Uri destination, long status, bool framed) =>
+        $"{destination.IdnHost} · {(framed ? "marco" : "visor")} · HTTP {status}" +
+        (status == 403 ? " · Acceso rechazado." : status == 404 ? " · Enlace no encontrado." : ".");
 
     public static string? Frame(Uri url) =>
         CanFrame(url)

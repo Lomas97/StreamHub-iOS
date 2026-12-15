@@ -173,7 +173,38 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
     private ProviderNavigation? navigation;
     private WKUIDelegate? windowPolicy;
     private UILabel? status;
+    private string? documentHost;
     private int? documentStatus;
+    // Only a fixed state enum crosses the frame boundary. No native bridge, DOM text or source URLs.
+    private const string FrameState = """
+        (() => {
+            const hosts = ['streamplay.to','straemplay.org','powvideo.org','powwideo.org'];
+            if (self === top) {
+                if (location.href !== 'about:blank') return;
+                addEventListener('message', e => {
+                    if (e.source !== document.querySelector('iframe')?.contentWindow ||
+                        !hosts.some(h => e.origin === 'https://' + h)) return;
+                    if (['sin-video','no-encontrado','error-video','cargando','listo','reproduciendo','marco-interno'].includes(e.data))
+                        document.documentElement.dataset.streamhubFrame = e.data;
+                });
+                return;
+            }
+            if (parent !== top || !hosts.includes(location.hostname)) return;
+            let previous;
+            const sample = () => {
+                const v = document.querySelector('video');
+                const state = v ? v.error ? 'error-video' : v.readyState < 2 ? 'cargando' :
+                    v.paused ? 'listo' : 'reproduciendo' :
+                    /\bnot found\b/i.test(document.body?.innerText?.slice(0,500) || '') ? 'no-encontrado' :
+                    document.querySelector('iframe') ? 'marco-interno' : 'sin-video';
+                if (state !== previous) parent.postMessage(state, '*');
+                previous = state;
+            };
+            sample();
+            const timer = setInterval(sample, 1500);
+            addEventListener('pagehide', () => clearInterval(timer), {once:true});
+        })();
+        """;
     private string? navigationIssue;
     private NSTimer? monitor;
     private double lastPosition = -1;
@@ -244,8 +275,16 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             AllowsPictureInPictureMediaPlayback = true
         };
         config.Preferences.JavaScriptCanOpenWindowsAutomatically = false;
-        config.UserContentController.AddUserScript(new WKUserScript(new NSString(ProviderWindows.BlockPopups),
-            WKUserScriptInjectionTime.AtDocumentStart, false));
+        if (ProviderWindows.DesktopEmbed(url))
+        {
+            // Keep WKUIDelegate and navigation policy in charge of all new windows.
+            config.DefaultWebpagePreferences = new WKWebpagePreferences { PreferredContentMode = WKContentMode.Desktop };
+            config.UserContentController.AddUserScript(new WKUserScript(new NSString(FrameState),
+                WKUserScriptInjectionTime.AtDocumentEnd, false));
+        }
+        else
+            config.UserContentController.AddUserScript(new WKUserScript(new NSString(ProviderWindows.BlockPopups),
+                WKUserScriptInjectionTime.AtDocumentStart, false));
         if (OperatingSystem.IsIOSVersionAtLeast(16))
             config.Preferences.ElementFullscreenEnabled = true;
         config.UserContentController.AddUserScript(new WKUserScript(new NSString(ProviderPagePresentation.FitViewport),
@@ -261,7 +300,13 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         windowPolicy = new ProviderWindowPolicy();
         browser.UIDelegate = windowPolicy;
         navigation = new ProviderNavigation(url,
-            code => documentStatus = code,
+            (code, host) =>
+            {
+                documentHost = host.IdnHost;
+                documentStatus = code;
+                if (code >= 400 && playback?.Rejected is { } reject)
+                    _ = reject(ProviderWindows.HttpIssue(host, code, framed));
+            },
             issue => { navigationIssue = issue; Report(issue); });
         browser.NavigationDelegate = navigation;
         var layout = new UIStackView(new UIView[] { controls, status, browser })
@@ -287,10 +332,11 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
     {
         if (browser is null) return;
         if (status is not null) status.Hidden = true;
+        documentHost = null;
         documentStatus = null;
         navigationIssue = null;
         using var address = new NSUrl(url.AbsoluteUri);
-        using var request = url.IdnHost == "koddo.to"
+        using var request = url.IdnHost == "koddo.to" || ProviderWindows.CanFrame(url)
             ? new NSUrlRequest(address, NSUrlRequestCachePolicy.ReloadIgnoringLocalCacheData, 20)
             : new NSUrlRequest(address);
         browser.StopLoading();
@@ -369,7 +415,9 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
                 const video = videos.find(v => !v.paused && v.readyState > 1) || videos.find(v => v.readyState > 0) || videos[0];
                 const url = video?.currentSrc || '';
                 const path = url.split(/[?#]/, 1)[0];
-                return JSON.stringify({ frames: document.querySelectorAll('iframe').length, videos: videos.length,
+                return JSON.stringify({ interior: document.documentElement.dataset.streamhubFrame ?? null,
+                    noEncontrado: !videos.length && /\bnot found\b/i.test(document.body?.innerText?.slice(0,500) || ''),
+                    frames: document.querySelectorAll('iframe').length, videos: videos.length,
                     segundos: video ? Math.floor(video.currentTime) : null, estado: video?.readyState ?? null,
                     pausado: video?.paused ?? null, errorVideo: video?.error?.code ?? null,
                     fuente: url.startsWith('blob:') ? 'blob' : /\.m3u8$/i.test(path) ? 'hls'
@@ -383,7 +431,7 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             var media = result is NSString message && error is null ? message.ToString() : "sin datos WebKit";
             var routes = string.Join(", ", AVAudioSession.SharedInstance().CurrentRoute.Outputs.Select(output => output.PortType.ToString()));
             UIPasteboard.General.String = $"StreamHub iOS {NSBundle.MainBundle.ObjectForInfoDictionary("CFBundleShortVersionString")}\n" +
-                $"Proveedor: {title}\nModo: {(framed ? "marco" : "visor")}\nHost: {url.IdnHost}\nHTTP: {documentStatus?.ToString() ?? "sin respuesta"}\n" +
+                $"Proveedor: {title}\nModo: {(framed ? "marco" : "visor")}\nHost: {url.IdnHost}\nDestino: {documentHost ?? "sin respuesta"}\nHTTP: {documentStatus?.ToString() ?? "sin respuesta"}\n" +
                 $"Navegación: {navigationIssue ?? "sin error de documento"}\nSalida de audio iOS: {routes}\nVídeo: {media}";
             Report("Diagnóstico copiado.");
         });
@@ -396,7 +444,7 @@ internal sealed class ProviderWindowPolicy : WKUIDelegate
         WKNavigationAction navigationAction, WKWindowFeatures windowFeatures) => null;
 }
 
-internal sealed class ProviderNavigation(Uri origin, Action<int> status, Action<string> report) : WKNavigationDelegate
+internal sealed class ProviderNavigation(Uri origin, Action<int, Uri> status, Action<string> report) : WKNavigationDelegate
 {
     private readonly string host = origin.IdnHost;
     public bool Framed { get; set; }
@@ -421,12 +469,12 @@ internal sealed class ProviderNavigation(Uri origin, Action<int> status, Action<
 
     public override void DecidePolicy(WKWebView webView, WKNavigationResponse response, Action<WKNavigationResponsePolicy> decide)
     {
-        if (response.Response is NSHttpUrlResponse http && (response.IsForMainFrame ||
-            Framed && Uri.TryCreate(http.Url?.AbsoluteString, UriKind.Absolute, out var address) &&
-            ProviderWindows.Allows(origin, address)))
+        if (response.Response is NSHttpUrlResponse http &&
+            Uri.TryCreate(http.Url?.AbsoluteString, UriKind.Absolute, out var address) && address.Scheme == "https" &&
+            (response.IsForMainFrame || Framed && ProviderWindows.IsPlayerNavigation(origin, address)))
         {
-            status((int)http.StatusCode);
-            if (http.StatusCode >= 400) report($"{host} respondió HTTP {http.StatusCode}.");
+            status((int)http.StatusCode, address);
+            if (http.StatusCode >= 400) report(ProviderWindows.HttpIssue(address, (long)http.StatusCode, Framed));
         }
         decide(response.CanShowMimeType ? WKNavigationResponsePolicy.Allow : WKNavigationResponsePolicy.Cancel);
     }

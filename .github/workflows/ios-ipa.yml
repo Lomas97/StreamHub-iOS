@@ -25,7 +25,7 @@ on:
         type: string
         required: true
   push:
-    branches: [build/2.9.0-b67]
+    branches: [build/2.9.0-b78]
     paths:
       - '.github/workflows/ios-ipa.yml'
       - 'mobile/ios/**'
@@ -73,9 +73,9 @@ jobs:
         env:
           STREAMHUB_IOS_EDITION: ${{ matrix.edition }}
           STREAMHUB_RELEASE_VERSION: '2.9.0'
-          STREAMHUB_RELEASE_BUILD: '67'
+          STREAMHUB_RELEASE_BUILD: '78'
           STREAMHUB_MINIMUM_VERSION: '2.8.2'
-          STREAMHUB_RELEASE_NOTES: 'Visor HDFull TV y Flystream'
+          STREAMHUB_RELEASE_NOTES: 'StreamHub b78'
           StreamHubManifestUrl: ${{ vars[format('STREAMHUB_{0}_MANIFEST_URL', matrix.edition == 'personal' && 'PERSONAL' || 'FRIENDS')] }}
           StreamHubPublicKeyBase64: ${{ vars[format('STREAMHUB_{0}_PUBLIC_KEY_BASE64', matrix.edition == 'personal' && 'PERSONAL' || 'FRIENDS')] }}
         run: bash mobile/ios/package-ipa.sh "${{ runner.temp }}/streamhub-ipas"

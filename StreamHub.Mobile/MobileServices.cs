@@ -22,7 +22,7 @@ public interface IProviderPlayer
     void SelectionFeedback() { }
 }
 
-public sealed record ProviderPlayback(double ResumeSeconds, Func<double, double, bool, Task> Progress);
+public sealed record ProviderPlayback(double ResumeSeconds, Func<double, double, bool, Task> Progress, Func<string, Task>? Rejected = null);
 
 public static class MobileServices
 {
@@ -71,7 +71,8 @@ public static class MobileServices
             .RemoveAllLoggers();
         services.AddTransient<IMediaSourceProvider>(sp => sp.GetRequiredService<KoddoSource>());
         services.AddSingleton(Options.Create(new HDFullOptions()));
-        services.AddHttpClient("HDFullDomains", c => c.Timeout = TimeSpan.FromSeconds(12)).RemoveAllLoggers();
+        services.AddHttpClient("HDFullDomains", c => c.Timeout = TimeSpan.FromSeconds(12))
+            .ConfigurePrimaryHttpMessageHandler(CuevanaHttpTransport.CreateDirectory).RemoveAllLoggers();
         services.AddSingleton<IHDFullDomainProvider, HDFullDomainProvider>();
         services.AddSingleton<PhoneProfile>();
         services.AddSingleton<PhoneHDFullStore>();
@@ -84,7 +85,7 @@ public static class MobileServices
         foreach (var definition in DocumentedPlayerRoutes.WatchPages)
             services.AddTransient<IMediaSourceProvider>(_ => new WatchPageSource(definition));
         services.AddHttpClient<CuevanaPageSource>(client => client.Timeout = TimeSpan.FromSeconds(8))
-            .ConfigurePrimaryHttpMessageHandler(() => CuevanaHttpTransport.CreateFor(NativePageAddresses.CuevanaHost, useSecureDns: true))
+            .ConfigurePrimaryHttpMessageHandler(CuevanaHttpTransport.Create)
             .RemoveAllLoggers();
         services.AddTransient<IMediaSourceProvider>(sp => sp.GetRequiredService<CuevanaPageSource>());
         services.AddTransient<IMediaSourceProvider>(sp => new VidLinkEmbedSource(remote: sp.GetRequiredService<RemoteConfiguration>()));
@@ -166,7 +167,18 @@ internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers,
                     return (Sources: Array.Empty<PlaybackSource>(), Failure: (string?)null);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception ex) when (ex is StreamHub.Models.HDFullException or HttpRequestException or CuevanaRequestException or OperationCanceledException or System.Text.Json.JsonException or IOException)
+                catch (StreamHub.Models.HDFullException ex)
+                {
+                    var explanation = ex.Failure switch
+                    {
+                        StreamHub.Models.HDFullFailure.Http or StreamHub.Models.HDFullFailure.Cloudflare => ex.Message,
+                        StreamHub.Models.HDFullFailure.SessionExpired or StreamHub.Models.HDFullFailure.Session =>
+                            "Sesión caducada. Vuelve a vincular la cuenta en Ajustes.",
+                        _ => $"No se pudo obtener la ficha ({ex.Failure})."
+                    };
+                    return (Sources: Array.Empty<PlaybackSource>(), Failure: "HDFull · " + explanation);
+                }
+                catch (Exception ex) when (ex is HttpRequestException or CuevanaRequestException or OperationCanceledException or System.Text.Json.JsonException or IOException)
                 {
                     return (Sources: Array.Empty<PlaybackSource>(), Failure: item.Name);
                 }
