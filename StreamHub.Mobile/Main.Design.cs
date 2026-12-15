@@ -12,6 +12,7 @@ namespace StreamHub.Mobile;
 public sealed partial class Main
 {
     private string search = "", searchFilter = "", returnView = "home", libraryFilter = "list";
+    private string libraryType = "movie";
     private string? sheet, heroLogo, detailLogo;
     private bool expanded, homeLoading, searching, showMoreHistory;
     private int heroIndex;
@@ -49,8 +50,18 @@ public sealed partial class Main
     private string ProfileInitial => State.Profile.Name.Trim().FirstOrDefault().ToString().ToUpperInvariant();
     private string SearchTitle => searchFilter switch { "movie" => "Películas", "tv" => "Series", "person" => "Personas", _ => "Todo" };
     private static readonly (string Id, string Label)[] SearchKinds = [("", "Todo"), ("movie", "Películas"), ("tv", "Series"), ("person", "Personas")];
+    private static readonly (string Id, string Label)[] LibraryTypes = [("movie", "Películas"), ("tv", "Series")];
     private static readonly (string Id, string Label)[] LibraryKinds =
-        [("list", "Pendientes"), ("seen", "Vistos"), ("favorites", "Favoritos"), ("collections", "Colecciones")];
+        [("list", "Por ver"), ("seen", "Vistas"), ("favorites", "Favoritos"), ("collections", "Colecciones")];
+    private LocalTitle[] VisibleLibraryItems => libraryFilter is "list" or "seen"
+        ? [.. LibraryItems.Where(item => item.Type == libraryType)] : LibraryItems;
+    private string PlaybackPreferenceLabel => PlaybackLanguage.IsPreference(State.Profile.PreferredPlaybackLanguage)
+        ? HDFullPlaybackSelection.Label(State.Profile.PreferredPlaybackLanguage) : "Automático";
+
+    private Task SelectDetailSeasonAsync(ChangeEventArgs args) =>
+        int.TryParse(args.Value?.ToString(), out var number) &&
+        detail?.Seasons?.Any(entry => entry.SeasonNumber == number) == true && number != season
+            ? ChangeSeasonAsync(number) : Task.CompletedTask;
     private HashSet<int> finishedSeries = [];
     private HashSet<int> finishedMovies => State.Recent
         .Where(item => item.Title.Type == "movie" && item.Percent >= 100).Select(item => item.Title.Id).ToHashSet();
@@ -89,6 +100,22 @@ public sealed partial class Main
         };
     }
 
+    private bool HideSeen => State.Data.HideSeenProfiles.Contains(State.Profile.Id);
+    private LocalTitle[] VisibleHome(IEnumerable<LocalTitle> titles) =>
+        titles.Where(item => !HideSeen || !IsCardSeen(item)).ToArray();
+    private async Task ToggleHomeSeenAsync()
+    {
+        var id = State.Profile.Id;
+        await State.ChangeAsync(data =>
+        {
+            if (!data.HideSeenProfiles.Add(id)) data.HideSeenProfiles.Remove(id);
+        });
+        if (HideSeen) await LoadFinishedSeriesAsync(State.Profile, CancellationToken.None);
+    }
+
+    private LocalTitle[] sagaFilms = [];
+    private void ShowSaga(List<MediaSummary> films) => sagaFilms = Cards(films, "movie");
+
     private bool IsCardSeen(LocalTitle title) => title.Type == "tv" ? finishedSeries.Contains(title.Id) : title.Type == "movie" && Seen(title);
     private static string ShortDate(string? value) => DateOnly.TryParse(value, out var date)
         ? date.ToString("d MMM", CultureInfo.GetCultureInfo("es-ES")) : "Fecha pendiente";
@@ -118,6 +145,98 @@ public sealed partial class Main
     {
         await OpenAsync(item);
         if (item.Type == "movie" && detail?.Id == item.Id) await PlayAsync();
+    }
+
+    private string? previewTitle, previewKey, sourceIssue, hdfullIssue;
+    private CancellationTokenSource? previewWork;
+    private string sourceGroup = "";
+    private readonly Dictionary<Uri, string> rejected = [];
+    private static readonly (string Code,string Label)[] Groups =
+        [("es-ES","Castellano"), ("en-US","VOSE"), ("es-MX","Latino"), ("server","En servidor")];
+
+    private static string GroupFor(PlaybackSource item) => MobilePlaybackOrder.Group(item);
+
+    private static string LanguageLabel(PlaybackSource item) =>
+        Groups.First(group => group.Code == GroupFor(item)).Label;
+    private void OpenEpisodeSheet() => sheet = "episodes";
+
+    private async Task PlayEpisodeFromPanelAsync(int number)
+    {
+        CloseSheet();
+        await ChangeEpisode(number);
+    }
+
+    private Task OpenNativePanelAsync(string currentSession, string panel) => InvokeAsync(() =>
+    {
+        if (session != currentSession) return;
+        if (panel == "episodes" && detailType == "tv") OpenEpisodeSheet();
+        if (panel == "sources") OpenSourceSheet();
+        StateHasChanged();
+    });
+
+    private void OpenSourceSheet()
+    {
+        sourceGroup = source is null ? "" : GroupFor(source);
+        sheet = "sources";
+    }
+
+    private Task PlaybackIssueAsync(string current, Uri url, string message) => InvokeAsync(() =>
+    {
+        if (session != current || source?.Url != url) return;
+        rejected[url] = message;
+        sourceIssue = message;
+        OpenSourceSheet();
+        if (options.Count(o => GroupFor(o) == sourceGroup) == 1) sourceGroup = "";
+        StateHasChanged();
+    });
+
+    private void ClosePreview()
+    {
+        previewWork?.Cancel();
+        previewWork = null;
+        previewTitle = previewKey = null;
+    }
+
+    [JSInvokable]
+    public async Task PreviewAsync(string kind, int id, string name)
+    {
+        if (kind is not ("movie" or "tv") || id <= 0 || sheet is not null || source is not null) return;
+        ClosePreview();
+        using var request = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        previewWork = request;
+        previewTitle = name;
+        StateHasChanged();
+        try
+        {
+            foreach (var lang in new[] { State.Profile.Language, "en-US" }.Distinct())
+            {
+                var clips = await Catalog.GetVideosAsync(kind, id, lang, request.Token);
+                if (previewWork != request) return;
+                var clip = clips.Where(c => c.Site == "YouTube" && c.Type is "Trailer" or "Teaser" &&
+                    c.Key is { Length: 11 } && c.Key.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-'))
+                    .OrderByDescending(c => c.Type == "Trailer").FirstOrDefault();
+                if (clip is null) continue;
+                previewKey = clip.Key;
+                break;
+            }
+        }
+        catch (Exception ex) when (ex is TmdbException or HttpRequestException or JsonException or OperationCanceledException) { }
+        finally
+        {
+            if (previewWork == request)
+            {
+                previewWork = null;
+                StateHasChanged();
+            }
+        }
+    }
+
+    private async Task FullPreviewAsync()
+    {
+        if (previewKey is not { } key) return;
+        ClosePreview();
+        try { await ProviderPlayer.OpenAsync(new Uri($"https://www.youtube.com/watch?v={key}"), "Tráiler"); }
+        catch (InvalidOperationException) { notice = "No se pudo abrir el tráiler."; }
     }
 
     private static string SourceName(PlaybackSource option) => option.SourceId switch
@@ -190,8 +309,9 @@ public sealed partial class Main
             return;
         }
         var ct = Start();
+        sagaFilms = [];
         homeLoading = trending.Length == 0;
-        var library = LoadFinishedSeriesAsync(State.Profile, ct, onlyWatchlist: true);
+        var library = LoadFinishedSeriesAsync(State.Profile, ct, onlyWatchlist: !HideSeen);
         try
         {
             var home = await LoadHomeDataAsync(ct);
@@ -235,18 +355,32 @@ public sealed partial class Main
         await UpdateHeroAsync(operation?.Token ?? CancellationToken.None);
     }
 
+    private string? calendarDate;
     private async Task LoadCalendarAsync(CancellationToken ct)
     {
         var language = State.Profile.Language;
         var profile = State.Profile.Id;
-        var titles = State.FollowedSeries().Take(20).ToArray();
-        var details = await Task.WhenAll(titles.Select(async id =>
-            await OptionalAsync(() => Catalog.GetDetailAsync("tv", id, language, ct))));
-        if (ct.IsCancellationRequested || State.Profile.Id != profile) return;
-        upcoming = [.. details.Where(item => item?.NextEpisodeToAir is { } ep &&
-            DateOnly.TryParse(ep.AirDate, out var date) && date >= DateOnly.FromDateTime(DateTime.Today))
-            .OrderBy(item => item!.NextEpisodeToAir!.AirDate, StringComparer.Ordinal)
-            .Select(item => (LocalTitle.From(item!, "tv"), item!.NextEpisodeToAir!))];
+        var entries = new List<(LocalTitle Title, EpisodeSummary Episode)>();
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var followed = State.FollowedSeries().Distinct().ToArray();
+        foreach (var group in followed.Chunk(5))
+        {
+            var results = await Task.WhenAll(group.Select(async id =>
+            {
+                var detail = await OptionalAsync(() => Catalog.GetDetailAsync("tv", id, language, ct));
+                if (detail?.NextEpisodeToAir is not { } next) return Array.Empty<(LocalTitle, EpisodeSummary)>();
+                var season = await OptionalAsync(() => Catalog.GetSeasonAsync(id, next.SeasonNumber, language, ct));
+                var title = LocalTitle.From(detail, "tv");
+                return new[] { next }.Concat(season?.Episodes ?? [])
+                    .DistinctBy(ep => (ep.SeasonNumber, ep.EpisodeNumber))
+                    .Where(ep => DateOnly.TryParse(ep.AirDate, out var date) && date >= today)
+                    .Select(ep => (title, ep)).ToArray();
+            }));
+            if (ct.IsCancellationRequested || State.Profile.Id != profile) return;
+            entries.AddRange(results.SelectMany(x => x));
+        }
+        upcoming = entries.OrderBy(item => item.Episode.AirDate, StringComparer.Ordinal).ToArray();
+        calendarDate = null;
         await InvokeAsync(StateHasChanged);
     }
 
@@ -537,7 +671,7 @@ public sealed partial class Main
         {
             var segments = await IntroDb.FindAsync(query.ImdbId, query.MediaType, playingEpisode, ct);
             if (ct.IsCancellationRequested || session != playbackSession) return;
-            IntroSegment = segments.FirstOrDefault(item => item.Kind == "intro");
+            skipSegments = segments;
             await InvokeAsync(StateHasChanged);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException) { }

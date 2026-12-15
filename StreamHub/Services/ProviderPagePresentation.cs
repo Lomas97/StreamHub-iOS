@@ -78,7 +78,7 @@ public static class ProviderPagePresentation
                         width: 100% !important; height: 100% !important; object-fit: contain !important;
                     }
                 `;
-            } else if (location.origin === 'https://cuevana3n.pro' &&
+            } else if (location.origin === 'https://__CUEVANA_HOST__' &&
                 /^\/(?:pelicula\/[a-z0-9-]+|serie\/[a-z0-9-]+\/episodio-\d+x\d+)\/?$/.test(location.pathname)) {
                 shell = '#player';
                 contents = ['.tabs-video [data-server]', '.video'];
@@ -220,5 +220,6 @@ public static class ProviderPagePresentation
 
     public static string? For(Uri address) =>
         address is { Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0 } &&
-        address.IdnHost is "flystream.net" or "vivarium.st" or NativePageAddresses.CuevanaHost or "arrowtv.st" or "reelix.ac" ? Script : null;
+        (address.IdnHost is "flystream.net" or "vivarium.st" or "arrowtv.st" or "reelix.ac" ||
+         NativePageAddresses.IsCuevana(address)) ? Script.Replace("__CUEVANA_HOST__", address.IdnHost, StringComparison.Ordinal) : null;
 }
