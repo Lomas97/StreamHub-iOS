@@ -44,6 +44,7 @@
         player.sample = { media, at: now, time, playing };
         player.progress = ended ? 100 : Math.min(94.9, time * 100 / duration);
         if (Number.isFinite(time)) player.seconds = time;
+        if (Number.isFinite(duration) && duration > 0) player.duration = duration;
         if (!force && player.lastSent && now - player.lastSent < 5000) return;
         player.lastSent = now;
         player.finished = ended;
@@ -88,7 +89,7 @@
                 data.type === 'vidrift:progress', Number.isFinite(data.speed) && data.speed > 0 ? data.speed : 1);
     }
 
-    for (const type of ['loadedmetadata', 'play', 'timeupdate', 'pause', 'ended', 'seeking', 'waiting']) {
+    for (const type of ['loadedmetadata', 'play', 'timeupdate', 'pause', 'ended', 'seeking', 'seeked', 'waiting']) {
         document.addEventListener(type, event => {
             const video = event.target;
             if (!(video instanceof HTMLVideoElement) || !video.matches('.inline-playback-screen > video')) return;
@@ -274,6 +275,15 @@
             players.set(section, { callback });
             const video = section.querySelector('.inline-playback-screen > video');
             if (video) restore(video);
+        },
+        checkpoint(section) {
+            if (!section?.isConnected) return null;
+            const video = section.querySelector('.inline-playback-screen > video');
+            const player = stateFor(video ?? section);
+            const seconds = video ? video.currentTime : player?.seconds;
+            const duration = video ? video.duration : player?.duration;
+            if (!Number.isFinite(seconds) || seconds <= 0 || !Number.isFinite(duration) || duration <= 0) return null;
+            return { seconds, duration, ended: video?.ended ?? player?.finished ?? false, effective: player?.effective ?? 0 };
         },
         syncVidRift,
         reportNative(media, { seconds, duration, paused, ended, rate }) {

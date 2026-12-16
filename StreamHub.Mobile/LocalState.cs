@@ -29,6 +29,39 @@ public sealed record LocalCollection(string Name, string? Description, List<Loca
 public sealed record LocalProviderChoice(string Id, bool Enabled = true);
 public sealed record LocalPlaybackPreference(string? ProviderId = null, string? Language = null,
     string? SubtitleLanguage = null, double Offset = 0);
+internal static class MobilePlaybackOrder
+{
+    internal const string InPlayer = "server";
+
+    internal static string Audio(string? profileAudio, string? lastAudio, string? experienceAudio, string? originalLanguage) =>
+        new[] { profileAudio, lastAudio, experienceAudio }.FirstOrDefault(PlaybackLanguage.IsPreference) ??
+        PlaybackLanguage.Default(originalLanguage);
+
+    internal static string Group(PlaybackSource item)
+    {
+        if (!PlaybackLanguage.HasVersionAudio(item)) return InPlayer;
+        if (PlaybackLanguage.IsPreference(item.LanguageCode)) return item.LanguageCode!;
+        return HDFullPlaybackSelection.Classify(item.Audio, item.Subtitles) switch
+        {
+            "castellano" => "es-ES", "latino" => "es-MX", "vose" => "en-US", _ => InPlayer
+        };
+    }
+
+    internal static PlaybackSource[] Sort(IEnumerable<PlaybackSource> sources, string audio, string? preferredProvider, string? lastProvider) =>
+        sources.Select(source => (Source: source, Language: Group(source)))
+            .OrderBy(item => Priority(item.Source.SourceId, item.Language, audio, preferredProvider))
+            .ThenByDescending(item => lastProvider is not null && item.Source.SourceId == lastProvider)
+            .Select(item => item.Source).ToArray();
+
+    private static int Priority(string? provider, string language, string audio, string? preferredProvider)
+    {
+        if (preferredProvider is not null && provider == preferredProvider &&
+            (language == audio || language == InPlayer)) return 0;
+        if (language == audio) return 1;
+        return language == InPlayer ? 2 : 3;
+    }
+}
+
 public sealed record LocalExperience(string? Audio = null, string? Subtitles = null, bool Television = false,
     List<JsonElement>? Sections = null, bool SkipSegments = true, int? AutoNextSeconds = null);
 public sealed record LocalStatistics(int Sessions = 0, double EffectiveSeconds = 0, int Completed = 0);
@@ -37,6 +70,7 @@ public sealed record LocalSyncTarget(string Profile, string Fingerprint);
 
 public sealed class LocalData
 {
+    public HashSet<int> HideSeenProfiles { get; set; } = [];
     public int ProfileId { get; set; } = 1;
     public List<LocalProfile> Profiles { get; set; } = [new(1, "Perfil")];
     public Dictionary<int, List<LocalTitle>> Lists { get; set; } = [];
@@ -167,6 +201,8 @@ public sealed class LocalState(string directory)
         finally { gate.Release(); }
     }
 
+    internal SemaphoreSlim LocalChange { get; } = new(0, 1);
+
     public Task ChangeAsync(Action<LocalData> edit) => ChangeAsync(edit, null);
 
     internal async Task<bool> ApplySyncAsync(int profile, Action<LocalData> edit, CancellationToken ct = default)
@@ -198,6 +234,7 @@ public sealed class LocalState(string directory)
                 edit(Data);
                 EnsureCollectionIdentities(Data);
                 await SaveAsync(Data);
+                if (LocalChange.CurrentCount == 0) LocalChange.Release();
             }
             catch
             {
