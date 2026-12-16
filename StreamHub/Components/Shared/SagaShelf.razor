@@ -1,0 +1,249 @@
+@namespace StreamHub.Components.Shared
+@using StreamHub.Services
+@using StreamHub.Models
+@implements IDisposable
+@inject ITmdbClient Catalog
+
+<section class="sh-sagas" data-carousel aria-label="Sagas">
+    <header class="sh-sagas-top">
+        <h2>@(ProviderId is null ? "Sagas" : $"Sagas en {PlatformName}")</h2>
+        @if (selected is not null)
+        {
+            <button type="button" data-nav @onclick="BackAsync">‹ Volver a sagas</button>
+        }
+        else
+        {
+            <button type="button" data-nav aria-expanded="@expanded" @onclick="ExpandAsync">@(expanded ? "Cerrar catálogo" : "Ver todas ›")</button>
+        }
+        @if (!expanded && selected is null)
+        {
+            <button type="button" data-nav data-carousel-step="-1" aria-label="Sagas anteriores">‹</button>
+            <button type="button" data-nav data-carousel-step="1" aria-label="Sagas siguientes">›</button>
+        }
+    </header>
+    @if (selected is null)
+    {
+    @if (expanded)
+    {
+        <div class="sh-saga-filter">
+            <input data-nav type="search" autocomplete="off" placeholder="Buscar saga en español o inglés" aria-label="Buscar saga" value="@term" @oninput="SearchAsync" />
+            @if (ProviderId is null)
+            { <span>@(index.Length == 0 ? "Selección destacada" : ids.Length == 1 ? "1 colección" : $"{ids.Length:N0} colecciones")</span> }
+            <button data-nav type="button" disabled="@(page == 0 || busy)" @onclick="() => PageAsync(page - 1)">‹</button>
+            <label>Página <input data-nav type="number" min="1" max="@Pages" value="@(page+1)" @onchange="JumpAsync" /> de @Pages</label>
+            <button data-nav type="button" disabled="@(page + 1 >= Pages || busy)" @onclick="() => PageAsync(page + 1)">›</button>
+        </div>
+        @if (ProviderId is null && !busy && index.Length == 0) { <p>Índice general no disponible. Puedes buscar por nombre.</p> }
+    }
+    @if (busy) { <p role="status">Cargando sagas…</p> }
+    else if (cards.Count == 0) { <p>@(failed ? "No se pudieron cargar las fichas de esta página." : "Sin sagas disponibles para esta selección.")</p> }
+    <div class="@(expanded ? "sh-saga-grid" : "sh-saga-rail")" data-carousel-track>
+        @foreach (var card in cards)
+        {
+            <button type="button" @key="card.Id" class="sh-saga" data-nav @onclick="() => SelectAsync(card)">
+                @if ((card.BackdropPath ?? card.PosterPath) is { } path)
+                {
+                    <img alt="" loading="lazy" src="@($"https://image.tmdb.org/t/p/w500{path}")" />
+                }
+                <span><strong>@card.DisplayTitle</strong><small>@(card.Parts.Count == 1 ? "1 película" : $"{card.Parts.Count} películas")</small></span>
+            </button>
+        }
+    </div>
+    @if (expanded && ProviderId is null)
+    {
+        <div class="sh-saga-orders">
+            <strong>Orden de la historia</strong>
+            @for (var i = 0; i < FilmTimeline.All.Length; i++)
+            {
+                var n = i;
+                <button data-nav type="button" @onclick="() => TimelineAsync(n)">@FilmTimeline.All[n].Name</button>
+            }
+        </div>
+    }
+    }
+    else { <h3>@selected</h3> }
+</section>
+
+<style>
+.sh-sagas{margin:2rem 0 3rem;min-width:0;color:inherit}
+.sh-sagas-top,.sh-saga-filter,.sh-saga-orders{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:14px 0}
+.sh-sagas-top h2{margin:0 auto 0 0;font-size:1.35rem}
+.sh-sagas button,.sh-sagas input{font:inherit;color:inherit;background:#182536;border:1px solid #ffffff20;border-radius:12px;padding:9px 14px;cursor:pointer}
+.sh-sagas button:disabled{opacity:.4}
+.sh-sagas button:hover,.sh-sagas button:focus-visible{border-color:#82efca}
+.sh-saga-filter input[type=search]{flex:1;min-width:min(100%,240px);cursor:text}
+.sh-saga-filter input[type=number]{width:6em;padding:8px;cursor:text}
+.sh-saga-rail{display:flex;overflow-x:auto;gap:14px;scroll-snap-type:x proximity;scrollbar-width:none;padding:4px}
+.sh-saga-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:14px}
+.sh-sagas .sh-saga{display:flex;align-items:end;position:relative;overflow:hidden;isolation:isolate;text-align:left;aspect-ratio:16/9;flex:0 0 clamp(235px,21vw,360px);scroll-snap-align:start;padding:15px;min-width:0;width:100%}
+.sh-saga img,.sh-saga::after{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.sh-saga::after{content:'';background:linear-gradient(transparent 8%,#03070ae8 95%);z-index:-1}
+.sh-saga small,.sh-saga strong{display:block;color:white;text-shadow:0 1px 5px #000;line-height:1.25}
+.sh-saga small{margin-top:5px;color:#c3e6ee}
+@@media(max-width:700px){.sh-sagas{margin:24px 16px}.sh-saga-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.sh-saga-grid .sh-saga{aspect-ratio:1;padding:9px;font-size:13px}.sh-sagas-top [data-carousel-step]{display:none}.sh-saga-filter input[type=search]{box-sizing:border-box;min-width:100%}}
+</style>
+@code {
+    [Parameter] public string Language { get; set; } = "es-ES";
+    [Parameter] public string Region { get; set; } = "ES";
+    [Parameter] public int? ProviderId { get; set; }
+    [Parameter] public string? PlatformName { get; set; }
+    [Parameter] public EventCallback<string> Navigate { get; set; }
+    [Parameter] public EventCallback<List<MediaSummary>> ShowMovies { get; set; }
+    private const int Size = 12;
+    private bool expanded, busy, failed;
+    private string term = "";
+    private string? selected;
+    private int page, request;
+    private int Pages => Math.Max(1, (ids.Length + Size - 1) / Size);
+    private int[] ids = [];
+    private int[]? platformIds;
+    private SagaIndex.Entry[] index = [];
+    private List<CollectionSummary> cards = [];
+    private readonly CancellationTokenSource lifetime = new();
+    private CancellationTokenSource? active;
+    protected override async Task OnInitializedAsync()
+    {
+        if (ProviderId is not null) await ShowMovies.InvokeAsync([]);
+        await PageAsync(0);
+    }
+
+    private async Task BackAsync()
+    {
+        request++;
+        selected = null;
+        await ShowMovies.InvokeAsync([]);
+    }
+
+    private async Task ExpandAsync()
+    {
+        expanded = !expanded;
+        term = "";
+        await PageAsync(0);
+    }
+    private Task SearchAsync(ChangeEventArgs args)
+    {
+        term = args.Value?.ToString() ?? "";
+        return PageAsync(0, true);
+    }
+    private Task JumpAsync(ChangeEventArgs args) =>
+        int.TryParse(args.Value?.ToString(), out var number) ? PageAsync(Math.Clamp(number,1,Pages)-1) : Task.CompletedTask;
+
+    private async Task PageAsync(int number, bool debounce = false)
+    {
+        active?.Cancel();
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        active = operation;
+        var ct = operation.Token;
+        busy = true;
+        failed = false;
+        selected = null;
+        request++;
+        page = number;
+        try
+        {
+            if (debounce) await Task.Delay(400, ct);
+            if (ProviderId is null && expanded && index.Length == 0) index = await SagaIndex.ReadAsync(ct);
+            ct.ThrowIfCancellationRequested();
+            var q = term.Trim();
+            if (q.Length == 0)
+            {
+                if (ProviderId is { } provider)
+                    ids = platformIds ??= await DiscoverPlatformSagasAsync(provider, ct);
+                else
+                    ids = expanded ? SagaIndex.Featured.Concat(index.Select(i => i.Id)).Distinct().ToArray() : SagaIndex.Featured;
+            }
+            else if (number == 0)
+            {
+                var local = index.Where(i => i.Name.Contains(q, StringComparison.OrdinalIgnoreCase)).Select(i => i.Id);
+                var localized = new List<int>();
+                if (q.Length >= 2)
+                {
+                    try
+                    {
+                        var result = await Catalog.GetListAsync("search/collection", $"language={Language}&include_adult=false&query={Uri.EscapeDataString(q)}", ct);
+                        localized.AddRange(result.Results.Where(i => !i.Adult && i.Id > 0).Select(i => i.Id));
+                    }
+                    catch (TmdbException) { failed = true; }
+                }
+                ct.ThrowIfCancellationRequested();
+                ids = localized.Concat(local).Distinct().ToArray();
+            }
+            var items = new List<CollectionSummary>();
+            foreach (var group in ids.Skip(number * Size).Take(Size).Chunk(4))
+            {
+                var entries = await Task.WhenAll(group.Select(async id =>
+                {
+                    try
+                    {
+                        var saga = await Catalog.GetCollectionAsync(id, Language, ct);
+                        if (saga is not null && ProviderId is { } provider)
+                            return await PlatformWeeklyTop.FilterSagaAsync(Catalog, saga, provider, Region, ct);
+                        return saga;
+                    }
+                    catch (Exception ex) when (ex is TmdbException or HttpRequestException or TaskCanceledException)
+                    { if (!ct.IsCancellationRequested) failed = true; return null; }
+                }));
+                ct.ThrowIfCancellationRequested();
+                items.AddRange(entries.OfType<CollectionSummary>().Where(c => !c.Adult && c.Parts.Count > 0 && !c.Parts.Any(p => p.Adult)));
+            }
+            cards = items;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is TmdbException or HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        { if (!ct.IsCancellationRequested) { failed = true; cards = []; } }
+        finally { if (active == operation) { active = null; busy = false; } }
+    }
+
+    private async Task<int[]> DiscoverPlatformSagasAsync(int provider, CancellationToken ct)
+    {
+        var movies = new List<MediaSummary>();
+        for (var number = 1; number <= 2; number++)
+        {
+            var result = await Catalog.DiscoverAsync("movie", Language, Region, providerIds: [provider],
+                page: number, extraQuery: "sort_by=popularity.desc&with_watch_monetization_types=flatrate", ct: ct);
+            movies.AddRange(result.Results.Where(item => item.Id > 0 && !item.Adult));
+            if (number >= result.TotalPages) break;
+        }
+        var collections = new HashSet<int>();
+        foreach (var group in movies.DistinctBy(movie => movie.Id).Chunk(6))
+        {
+            var details = await Task.WhenAll(group.Select(async movie =>
+            {
+                try { return await Catalog.GetDetailAsync("movie", movie.Id, Language, ct); }
+                catch (TmdbException) when (!ct.IsCancellationRequested) { return null; }
+            }));
+            ct.ThrowIfCancellationRequested();
+            foreach (var detail in details)
+                if (detail?.Collection is { Id: > 0 } collection) collections.Add(collection.Id);
+        }
+        return [.. collections];
+    }
+
+    private async Task SelectAsync(CollectionSummary card)
+    {
+        if (ProviderId is null && Navigate.HasDelegate) { await Navigate.InvokeAsync($"/coleccion/{card.Id}"); return; }
+        request++;
+        selected = ProviderId is null ? $"{card.DisplayTitle} · Orden de estreno" : $"{card.DisplayTitle} · Disponibles en {PlatformName}";
+        await ShowMovies.InvokeAsync(card.Parts.OrderBy(m => m.ReleaseDate ?? "9999").ToList());
+    }
+
+    private async Task TimelineAsync(int n)
+    {
+        if (Navigate.HasDelegate) { await Navigate.InvokeAsync($"/sagas/{n+1}"); return; }
+        var version = ++request;
+        selected = "Cargando " + FilmTimeline.All[n].Name + "…";
+        await ShowMovies.InvokeAsync([]);
+        try
+        {
+            var movies = await FilmTimeline.All[n].ReadAsync(Catalog, Language, lifetime.Token);
+            if (version == request)
+            {
+                selected = movies.Count > 0 ? FilmTimeline.All[n].Name + " · Orden de la historia" : "No se pudieron cargar las películas.";
+                await ShowMovies.InvokeAsync(movies);
+            }
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+    }
+
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); }
+}
