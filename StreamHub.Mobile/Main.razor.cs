@@ -48,7 +48,7 @@ public sealed partial class Main
     private bool registerPlayer;
     private DotNetObjectReference<Main>? callback;
     private CancellationTokenSource? operation;
-    private PlaybackSegment? IntroSegment;
+    private PlaybackSegment[] skipSegments = [];
     private bool resetScroll;
     private string SubtitleLookupLanguage => preferredSubtitle == "off" ? "es" : preferredSubtitle;
     protected override async Task OnInitializedAsync()
@@ -141,7 +141,8 @@ public sealed partial class Main
                         ? TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, 120))
                         : TimeSpan.FromSeconds(25);
                 });
-                await Task.Delay(delay, ct);
+                if (delay.TotalSeconds > 25) await Task.Delay(delay, ct);
+                else await LibrarySync.WaitAsync(previousProfile, delay, ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -153,7 +154,11 @@ public sealed partial class Main
         var linkRevision = syncLinkRevision;
         var before = State.Profile;
         var id = before.Id;
-        var calendarBefore = view is "home" or "calendar" ? State.FollowedSeries().Take(20).ToArray() : null;
+        HashSet<(int Id, int? Season, int? Episode)> SeenEpisodes() =>
+            State.Recent.Where(x => x.Title.Type == "tv" && x.Percent >= 100)
+                .Select(x => (x.Title.Id, x.Season, x.Episode)).ToHashSet();
+        var seenBefore = view is "home" or "list" or "space" ? SeenEpisodes() : null;
+        var calendarBefore = view is "home" or "calendar" ? State.FollowedSeries().ToArray() : null;
         var result = await LibrarySync.SyncAsync(id, ct);
         if (result is null || ct.IsCancellationRequested || State.Profile.Id != id) return null;
         var profile = State.Profile;
@@ -175,11 +180,13 @@ public sealed partial class Main
             pendingSyncProfile = pending;
             syncStatus = result.Message;
         }
+        if (result.Succeeded && seenBefore is not null && !seenBefore.SetEquals(SeenEpisodes()))
+            await LoadFinishedSeriesAsync(profile, ct, onlyWatchlist: view == "home" && !HideSeen);
         if (statusChanged || profile != before ||
             (result.Succeeded && view is ("list" or "space" or "history" or "home" or "settings")))
             StateHasChanged();
         if (result.Succeeded && calendarBefore is not null && view is ("home" or "calendar") &&
-            !calendarBefore.SequenceEqual(State.FollowedSeries().Take(20)))
+            !calendarBefore.SequenceEqual(State.FollowedSeries()))
             await LoadCalendarAsync(ct);
         return linkRevision == syncLinkRevision ? result : null;
     }
@@ -344,6 +351,11 @@ public sealed partial class Main
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender)
+        {
+            callback ??= DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("streamHubMobile.enablePreviews", callback);
+        }
         if (resetScroll)
         {
             resetScroll = false;
@@ -364,6 +376,7 @@ public sealed partial class Main
     private void Switch(string tab)
     {
         operation?.Cancel();
+        ClosePreview();
         view = tab;
         resetScroll = true;
         observeCatalogTail = false;
@@ -473,7 +486,7 @@ public sealed partial class Main
         source = null;
         options = [];
         subtitles = [];
-        IntroSegment = null;
+        skipSegments = [];
         session = "";
     }
 
@@ -557,6 +570,8 @@ public sealed partial class Main
         if (detail is null || (detailType == "tv" && episode <= 0)) return;
         var ct = Start();
         ResetPlayer();
+        sourceIssue = hdfullIssue = null;
+        rejected.Clear();
         notice = "Buscando vídeo…";
         playingEpisode = detailType == "tv" ? new(season, episode) : null;
         playbackStartedAt = DateTimeOffset.UtcNow;
@@ -567,7 +582,8 @@ public sealed partial class Main
         var experience = State.Data.Experience.GetValueOrDefault(State.Profile.Id);
         var saved = State.Data.PlaybackPreferences.GetValueOrDefault($"{State.Profile.Id}:{detailType}:{detail.Id}");
         var preferredProvider = PreferredProvider;
-        preferredAudio = saved?.Language ?? State.Profile.PreferredPlaybackLanguage ?? experience?.Audio ?? PlaybackLanguage.Default(detail.OriginalLanguage);
+        preferredAudio = MobilePlaybackOrder.Audio(State.Profile.PreferredPlaybackLanguage, saved?.Language,
+            experience?.Audio, detail.OriginalLanguage);
         preferredSubtitle = saved?.SubtitleLanguage ?? experience?.Subtitles ?? (detail.OriginalLanguage == "es" ? "off" : "es");
         subtitleOffset = saved?.Offset ?? 0;
         try
@@ -576,9 +592,8 @@ public sealed partial class Main
                 State.Data.ExtraProviders.GetValueOrDefault(State.Profile.Id),
                 State.Data.Providers.GetValueOrDefault(State.Profile.Id), ct);
             ct.ThrowIfCancellationRequested();
-            options = result.Sources.OrderByDescending(item => preferredProvider is not null && item.SourceId == preferredProvider)
-                .ThenByDescending(item => saved?.ProviderId is not null && item.SourceId == saved.ProviderId)
-                .ThenByDescending(item => item.LanguageCode == preferredAudio).ToArray();
+            hdfullIssue = result.Failures.FirstOrDefault(f => f.StartsWith("HDFull", StringComparison.OrdinalIgnoreCase));
+            options = MobilePlaybackOrder.Sort(result.Sources, preferredAudio, preferredProvider, saved?.ProviderId);
             if (options.Length > 0)
             {
                 Select(0);
@@ -619,7 +634,9 @@ public sealed partial class Main
             {
                 await SavePlaybackProgressAsync(current, seconds * 100 / duration, ended, seconds, duration, 0);
                 StateHasChanged();
-            }))); }
+            }), embed.SourceId == "hdfull" ? message => PlaybackIssueAsync(current, url, message) : null,
+                Title: detail?.DisplayTitle, HasEpisodes: detailType == "tv",
+                OpenPanel: panel => OpenNativePanelAsync(current, panel))); }
         catch (InvalidOperationException) { notice = "No se pudo abrir la vista del proveedor."; }
     }
 
@@ -646,7 +663,18 @@ public sealed partial class Main
         if (index >= 0 && index < options.Length)
         {
             sheet = null;
+            sourceIssue = null;
             Select(index);
+            var choice = options[index];
+            if (choice.Url is not null) rejected.Remove(choice.Url);
+            if (GroupFor(choice) is not "server") preferredAudio = GroupFor(choice);
+            if (detail is not null)
+            {
+                var key = $"{State.Profile.Id}:{detailType}:{detail.Id}";
+                var preference = new LocalPlaybackPreference(choice.SourceId, preferredAudio, preferredSubtitle, subtitleOffset);
+                await State.ChangeAsync(data => data.PlaybackPreferences[key] = preference);
+                if (source != choice) return;
+            }
             if (source?.Mode == PlaybackMode.Direct)
                 _ = LoadIntroAsync(PlaybackQuery(), session, operation?.Token ?? CancellationToken.None);
             LoadPreferredSubtitles();
@@ -678,7 +706,8 @@ public sealed partial class Main
         var episode = playingEpisode;
         try
         {
-            var (found, subDlFailed) = await MobileSubtitleLookup.FindAsync(
+            var profileId = State.Profile.Id;
+            Task<(IReadOnlyList<SubtitleCue> Cues, bool PrimaryFailed)> SearchAsync(string language) => MobileSubtitleLookup.FindAsync(
                 token => UseSubDl ? SubDl.FindAsync(query, episode, token, language) : Task.FromResult<IReadOnlyList<SubtitleCue>>([]),
                 async token =>
                 {
@@ -686,6 +715,14 @@ public sealed partial class Main
                     var results = await OpenSubs.SearchAsync(query, episode, language, token);
                     return results.FirstOrDefault() is { } match ? await OpenSubs.DownloadAsync(match, token) : [];
                 }, ct);
+            var (found, subDlFailed) = await SearchAsync(language);
+            if (found.Count == 0 && language == "es" && LibrarySync.CanTranslate(profileId) &&
+                revision == subtitleRevision && playback == session)
+            {
+                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                var english = await SearchAsync("en");
+                found = await LibrarySync.TranslateAsync(profileId, english.Cues, ct);
+            }
             if (revision != subtitleRevision || playback != session) return;
             subtitles = found;
             if (showStatus)
@@ -873,6 +910,7 @@ public sealed partial class Main
         syncLifetime?.Dispose();
         operation?.Cancel();
         operation?.Dispose();
+        ClosePreview();
         callback?.Dispose();
         countdown?.Cancel();
     }
