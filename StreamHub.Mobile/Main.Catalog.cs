@@ -44,7 +44,8 @@ public sealed partial class Main
 
     private Task OpenDocumentariesAsync() => OpenCatalogAsync(DocumentariesView);
 
-    private Task ExplorePlatformAsync(int id) => OpenCatalogAsync("movie", genre: 0, platform: id);
+    private Task ExplorePlatformAsync(int id) =>
+        OpenCatalogAsync(id == AnimeCatalog.CrunchyrollId ? "tv" : "movie", genre: 0, platform: id);
 
     private async Task OpenCatalogAsync(string section, string? type = null, int? genre = null, int? platform = null)
     {

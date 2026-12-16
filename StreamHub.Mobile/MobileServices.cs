@@ -22,7 +22,9 @@ public interface IProviderPlayer
     void SelectionFeedback() { }
 }
 
-public sealed record ProviderPlayback(double ResumeSeconds, Func<double, double, bool, Task> Progress);
+public sealed record ProviderPlayback(double ResumeSeconds, Func<double, double, bool, Task> Progress,
+    Func<string, Task>? Rejected = null, string? Title = null, bool HasEpisodes = false,
+    Func<string, Task>? OpenPanel = null);
 
 public static class MobileServices
 {
@@ -70,8 +72,14 @@ public static class MobileServices
             .ConfigurePrimaryHttpMessageHandler(() => CuevanaHttpTransport.CreateFor("koddo.to", useSecureDns: true))
             .RemoveAllLoggers();
         services.AddTransient<IMediaSourceProvider>(sp => sp.GetRequiredService<KoddoSource>());
-        services.AddSingleton(Options.Create(new HDFullOptions()));
-        services.AddHttpClient("HDFullDomains", c => c.Timeout = TimeSpan.FromSeconds(12)).RemoveAllLoggers();
+        services.AddSingleton<Microsoft.Extensions.Options.IOptions<HDFullOptions>>(sp =>
+        {
+            var options = new HDFullOptions();
+            options.LoadDefaultAccount(Path.Combine(AppContext.BaseDirectory, "streamhub-hdfull-default.json"));
+            return Options.Create(options);
+        });
+        services.AddHttpClient("HDFullDomains", c => c.Timeout = TimeSpan.FromSeconds(12))
+            .ConfigurePrimaryHttpMessageHandler(CuevanaHttpTransport.CreateDirectory).RemoveAllLoggers();
         services.AddSingleton<IHDFullDomainProvider, HDFullDomainProvider>();
         services.AddSingleton<PhoneProfile>();
         services.AddSingleton<PhoneHDFullStore>();
@@ -84,7 +92,7 @@ public static class MobileServices
         foreach (var definition in DocumentedPlayerRoutes.WatchPages)
             services.AddTransient<IMediaSourceProvider>(_ => new WatchPageSource(definition));
         services.AddHttpClient<CuevanaPageSource>(client => client.Timeout = TimeSpan.FromSeconds(8))
-            .ConfigurePrimaryHttpMessageHandler(() => CuevanaHttpTransport.CreateFor(NativePageAddresses.CuevanaHost, useSecureDns: true))
+            .ConfigurePrimaryHttpMessageHandler(CuevanaHttpTransport.Create)
             .RemoveAllLoggers();
         services.AddTransient<IMediaSourceProvider>(sp => sp.GetRequiredService<CuevanaPageSource>());
         services.AddTransient<IMediaSourceProvider>(sp => new VidLinkEmbedSource(remote: sp.GetRequiredService<RemoteConfiguration>()));
@@ -114,7 +122,7 @@ public static class MobileServices
     }
 }
 
-internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers, RemoteConfiguration remote, ITmdbClient tmdb, LocalState state, PhoneHDFullStore accounts)
+internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers, RemoteConfiguration remote, ITmdbClient tmdb, LocalState state, PhoneHDFullStore accounts, Microsoft.Extensions.Options.IOptions<HDFullOptions> hdfullOptions)
 {
     public IEnumerable<IMediaSourceProvider> Optional => providers.Where(provider => !provider.EnabledByDefault);
 
@@ -140,7 +148,8 @@ internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers,
             {
                 try
                 {
-                    if (item.Id == "hdfull" && (await accounts.ReadAsync(state.Profile.Id, ct))?.ProtectedCookies is null)
+                    if (item.Id == "hdfull" && !hdfullOptions.Value.HasDefaultAccount &&
+                        (await accounts.ReadAsync(state.Profile.Id, ct))?.ProtectedCookies is null)
                         return (Sources: Array.Empty<PlaybackSource>(), Failure: (string?)null);
                     var sourceQuery = item.SearchesByTitle ? await localizedQuery : query;
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -166,7 +175,18 @@ internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers,
                     return (Sources: Array.Empty<PlaybackSource>(), Failure: (string?)null);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception ex) when (ex is StreamHub.Models.HDFullException or HttpRequestException or CuevanaRequestException or OperationCanceledException or System.Text.Json.JsonException or IOException)
+                catch (StreamHub.Models.HDFullException ex)
+                {
+                    var explanation = ex.Failure switch
+                    {
+                        StreamHub.Models.HDFullFailure.Http or StreamHub.Models.HDFullFailure.Cloudflare => ex.Message,
+                        StreamHub.Models.HDFullFailure.SessionExpired or StreamHub.Models.HDFullFailure.Session =>
+                            "Sesión caducada. Vuelve a vincular la cuenta en Ajustes.",
+                        _ => $"No se pudo obtener la ficha ({ex.Failure})."
+                    };
+                    return (Sources: Array.Empty<PlaybackSource>(), Failure: "HDFull · " + explanation);
+                }
+                catch (Exception ex) when (ex is HttpRequestException or CuevanaRequestException or OperationCanceledException or System.Text.Json.JsonException or IOException)
                 {
                     return (Sources: Array.Empty<PlaybackSource>(), Failure: item.Name);
                 }

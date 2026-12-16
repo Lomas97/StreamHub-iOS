@@ -12,6 +12,7 @@
 }
 
 [data-theme="netflix"]   { --bg: #141414; --accent: #e50914; --surface: #1f1f1f; --radius: .25rem; }
+[data-theme="crunchyroll"] { --bg: #141211; --accent: #ff914c; --surface: #231d19; --radius: .5rem; }
 [data-theme="prime"]     { --bg: #0f171e; --accent: #00a8e1; --surface: #1b2530; --radius: .5rem; }
 [data-theme="max"]       { --bg: #0b0b2b; --accent: #7a3cff; --surface: #1a1a4a; --radius: .75rem; }
 [data-theme="disney"]    { --bg: #0b1030; --accent: #3b82f6; --surface: #16204f; --radius: 1.25rem; }
