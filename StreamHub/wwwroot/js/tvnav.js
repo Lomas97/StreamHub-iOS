@@ -33,6 +33,14 @@
         if (best) best.focus();
     }
 
+    document.addEventListener('click', event => {
+        if (hybrid || !event.isTrusted || !window.streamhub?.isDesktopHost()) return;
+        const link = event.target.closest?.('a[data-jkanime-search]');
+        if (!link) return;
+        event.preventDefault();
+        window.chrome.webview.postMessage({ kind: 'streamhub-jkanime-search', url: link.href });
+    });
+
     document.addEventListener('keydown', e => {
         if (hybrid) return;
         const tag = (e.target.tagName || '').toLowerCase();

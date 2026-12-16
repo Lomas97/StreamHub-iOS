@@ -7,6 +7,7 @@ public static class ProviderCatalog
     public static readonly IReadOnlyList<PlatformInfo> All =
     [
         new("netflix", 8, "Netflix", "/rK1KljqmbvO9HQa1PBFLILWah72.png"),
+        new("crunchyroll", AnimeCatalog.CrunchyrollId, AnimeCatalog.CrunchyrollName, AnimeCatalog.CrunchyrollLogo),
         new("prime", 119, "Prime Video", "/gMZdpavHmxFNnLpMHwVxfqeux2g.png"),
         new("max", 1899, "Max", "/skypuy7SXuugIQeYg0IglmzoKaS.png"),
         new("disney", 337, "Disney+", "/5eZ872CghnHFLB1j8grszbrx0dx.png"),
