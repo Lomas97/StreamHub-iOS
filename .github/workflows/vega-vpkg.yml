@@ -7,6 +7,9 @@ on:
   push:
     branches: ['vega/**']
 
+permissions:
+  contents: write
+
 jobs:
   vpkg:
     runs-on: ubuntu-24.04
@@ -33,7 +36,14 @@ jobs:
           source ~/vega/env
           vega project list-templates
           vega project generate --template vegaWebview --name streamhub --packageId com.streamhub.tv --outputDir app
-          cp StreamHub.TV/vega/manifest.toml app/manifest.toml
+          # El manifiesto de la plantilla ya declara el módulo del sistema (IVega_2_0) y los servicios del WebView:
+          # solo se cambian el título y el icono, y se añaden los servicios de vídeo y audio que falten.
+          cat app/manifest.toml
+          sed -i 's/^title = .*/title = "StreamHub"/; s#^icon = .*#icon = "@image/streamhub_icon.png"#' app/manifest.toml
+          for service in com.amazon.media.server com.amazon.audio.stream com.amazon.audio.control com.amazon.inputmethod.service; do
+            grep -q "\"$service\"" app/manifest.toml || printf '\n[[wants.service]]\nid = "%s"\n' "$service" >> app/manifest.toml
+          done
+          cat app/index.js; ls app/src || true
           mkdir -p app/src app/assets/image app/assets/launcher
           cp StreamHub.TV/vega/src/App.tsx app/src/App.tsx
           cp StreamHub.TV/vega/assets/image/streamhub_icon.png app/assets/image/
@@ -47,15 +57,17 @@ jobs:
         run: |
           source ~/vega/env
           npm install --no-audit --no-fund
-          vega exec vpt validate manifest.toml || true
+          vega exec vpt validate manifest.toml
           npm run build:app
           find build -name '*.vpkg' -exec ls -l {} \;
-      - uses: actions/upload-artifact@v4
-        with:
-          name: streamhub-vega
-          path: app/build/**/*.vpkg
-          if-no-files-found: error
-          retention-days: 14
+      - name: Publicar el .vpkg (versión preliminar del repositorio; no ocupa la cuota de artefactos)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir vpkg && cp app/build/*-release/*.vpkg vpkg/
+          ls -l vpkg
+          gh release create "vega-${{ github.run_number }}" vpkg/*.vpkg --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "StreamHub Vega ${{ github.run_number }}" --notes "App de StreamHub para Fire TV con Vega OS (sin firmar para tienda)." --prerelease
       - name: Limpiar
         if: always()
         run: rm -rf ~/vega app/node_modules

@@ -4,7 +4,7 @@ App de Vega OS (React Native + WebView de Vega) que abre la interfaz TV del PC p
 pide la dirección del PC, abre `/tv/index.html?platform=vega` y el televisor se vincula con un código que apruebas en el PC.
 
 ## Archivos
-- `manifest.toml`, `src/App.tsx`, `assets/image/streamhub_icon.png` (512×512): se superponen a la plantilla `vegaWebview` del SDK.
+- `src/App.tsx` y `assets/image/streamhub_icon.png` (512×512) se superponen a la plantilla `vegaWebview` del SDK; del `manifest.toml` de la plantilla solo se cambian título, icono y servicios de vídeo y audio.
 - `assets/launcher/`: lo genera el flujo a partir de `StreamHub.TV/tizen` (mismo lanzador, con `window.StreamHubPlatform = 'vega'`).
 - `.github/workflows/vega-vpkg.yml`: compila el `.vpkg` en Ubuntu (GitHub Actions) con el SDK oficial y lo deja como artefacto.
 
@@ -15,7 +15,7 @@ A mano, en Ubuntu o macOS:
 ```sh
 curl -fsSL https://sdk-installer.vega.labcollab.net/get_vvm.sh | bash && source ~/vega/env
 vega project generate --template vegaWebview --name streamhub --packageId com.streamhub.tv --outputDir app
-# copiar manifest.toml, src/App.tsx y assets/ de esta carpeta sobre app/, y el lanzador de tizen en app/assets/launcher
+# copiar src/App.tsx y assets/ de esta carpeta sobre app/, el lanzador de tizen en app/assets/launcher, y poner título e icono en app/manifest.toml
 cd app && npm install && npm run build:app
 ```
 
