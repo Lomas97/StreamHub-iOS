@@ -39,11 +39,13 @@ jobs:
           # El manifiesto de la plantilla ya declara el módulo del sistema (IVega_2_0) y los servicios del WebView:
           # solo se cambian el título y el icono, y se añaden los servicios de vídeo y audio que falten.
           cat app/manifest.toml
-          sed -i 's/^title = .*/title = "StreamHub"/; s#^icon = .*#icon = "@image/streamhub_icon.png"#' app/manifest.toml
+          sed -i '/^icon = /d; s#^title = .*#title = "StreamHub"\nicon = "@image/streamhub_icon.png"#' app/manifest.toml
+          # La plantilla declara [os.version] 2.0 pero el módulo IVega_1_2: se alinea con 2.0 (lo exige vpt validate).
+          sed -i 's#/com.amazon.vega.os@IVega_1_2#/com.amazon.vega.os@IVega_2_0#' app/manifest.toml
           for service in com.amazon.media.server com.amazon.audio.stream com.amazon.audio.control com.amazon.inputmethod.service; do
             grep -q "\"$service\"" app/manifest.toml || printf '\n[[wants.service]]\nid = "%s"\n' "$service" >> app/manifest.toml
           done
-          cat app/index.js; ls app/src || true
+          cat app/manifest.toml
           mkdir -p app/src app/assets/image app/assets/launcher
           cp StreamHub.TV/vega/src/App.tsx app/src/App.tsx
           cp StreamHub.TV/vega/assets/image/streamhub_icon.png app/assets/image/
