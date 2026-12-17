@@ -88,9 +88,50 @@ internal sealed class MobileLibrarySync(HttpClient http, LocalState local, IDevi
         }, ct);
     }
 
+    private (int Profile, Link Connection)? translator;
+    internal bool CanTranslate(int profile) => translator?.Profile == profile;
+    internal async Task<IReadOnlyList<SubtitleCue>> TranslateAsync(int profile, IReadOnlyList<SubtitleCue> cues, CancellationToken ct)
+    {
+        if (translator is not { } target || target.Profile != profile || target.Connection != await ReadLinkAsync(profile) ||
+            target.Connection.Fingerprint is not { } pin || cues.Count == 0) return [];
+        var link = target.Connection;
+        using var client = createTransport(pin, TimeSpan.FromMinutes(3));
+        using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(link.Address, $"api/library-sync/{link.Profile}"));
+        message.Headers.Authorization = new("Bearer", link.Token);
+        message.Headers.Add("X-Subtitle-Translation", "en-es");
+        message.Content = JsonContent.Create(cues.Select(c => c.Text));
+        using var result = await client.SendAsync(message, ct);
+        if (!result.IsSuccessStatusCode) return [];
+        var lines = await result.Content.ReadFromJsonAsync<string[]>(cancellationToken: ct);
+        if (lines is null || lines.Length != cues.Count || lines.Any(string.IsNullOrWhiteSpace)) return [];
+        return cues.Select((c, i) => c with { Text = lines[i] }).ToArray();
+    }
+
+    private (int Profile, Link Connection, string Revision)? lastSync;
+
+    private TaskCompletionSource resumed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>La app vuelve al primer plano: corta la espera y sincroniza ya (también tras un fallo).</summary>
+    internal void Wake() => Interlocked.Exchange(ref resumed, new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+
+    internal async Task WaitAsync(int profile, TimeSpan delay, CancellationToken ct)
+    {
+        using var wake = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var tasks = new List<Task> { Task.Delay(delay, wake.Token), local.LocalChange.WaitAsync(wake.Token), resumed.Task.WaitAsync(wake.Token) };
+        // En espera tras un fallo no se escucha al PC (fallaría al instante y el bucle no esperaría).
+        if (delay <= TimeSpan.FromSeconds(25) && lastSync is { } last && last.Profile == profile && last.Connection.Fingerprint is { } pin)
+            tasks.Add(LibrarySyncTransport.WaitAsync(last.Connection.Address, last.Connection.Profile,
+                last.Connection.Token, pin, last.Revision, wake.Token));
+        await Task.WhenAny(tasks);
+        wake.Cancel();
+        try { await Task.WhenAll(tasks); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        await Task.Delay(350, ct);
+    }
+
     public async Task<Result?> SyncAsync(int profile, CancellationToken ct)
     {
         if (!await gate.WaitAsync(0, ct)) return null;
+        lastSync = null;
         string? address = null;
         try
         {
@@ -114,6 +155,9 @@ internal sealed class MobileLibrarySync(HttpClient http, LocalState local, IDevi
             if (response.StatusCode == HttpStatusCode.Unauthorized) return new("El PC rechazó el código de vinculación.", Address: address);
             if (response.StatusCode == HttpStatusCode.Forbidden) return new("El PC no autorizó esta conexión.", Address: address);
             if (!response.IsSuccessStatusCode) return new($"El PC respondió HTTP {(int)response.StatusCode}. Se conservaron tus cambios.", Address: address);
+            translator = response.Headers.TryGetValues("X-Subtitle-Available", out var langs) &&
+                langs.Contains("en-es") ? (profile, link) : null;
+            if (LibrarySyncTransport.Revision(response) is { } revision) lastSync = (profile, link, revision);
             var received = await response.Content.ReadFromJsonAsync<LibrarySyncSnapshot>(cancellationToken: ct);
             if (!LibrarySyncTransport.ValidSnapshot(received, link.Profile) ||
                 LibrarySyncRules.RestoreConfirmedAvatar(received!, outgoing.Avatar) is not { } confirmed)
