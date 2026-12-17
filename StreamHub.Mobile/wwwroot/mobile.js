@@ -25,11 +25,10 @@
             frame.toggleAttribute('data-controls-hidden', !video.paused), 2800));
     }
     function checkIntro(video) {
-        const button = video.closest('.m-video')?.querySelector('[data-m-skip]');
-        if (!button) return;
-        const start = Number(button.dataset.mStart);
-        const end = Number(button.dataset.mEnd);
-        button.hidden = !(end > start && video.currentTime >= start && video.currentTime < end && end <= video.duration);
+        for (const button of video.closest('.m-video')?.querySelectorAll('[data-m-skip]') ?? []) {
+            const start = Number(button.dataset.mStart), end = Number(button.dataset.mEnd);
+            button.hidden = !(end > start && video.currentTime >= start && video.currentTime < end && end <= video.duration);
+        }
     }
     function videoEvent(event) {
         const video = event.target;
@@ -146,7 +145,78 @@
         observer.observe(tail);
     }
 
+    // A scroll or a second finger cancels the gesture and never selects a card.
+    let previewReceiver, hold, pendingClick;
+    function cancelHold() {
+        clearTimeout(hold?.timer);
+        hold = null;
+    }
+    function previewCard(e) {
+        return e.target.closest?.('.m-poster[data-preview-type="movie"],.m-poster[data-preview-type="tv"]');
+    }
+    document.addEventListener('pointerdown', e => {
+        cancelHold();
+        pendingClick = null;
+        const card = previewCard(e);
+        if (!card || !previewReceiver || !e.isPrimary || e.button !== 0) return;
+        const timer = setTimeout(() => {
+            if (!card.isConnected) return;
+            pendingClick = { card, at: performance.now() };
+            hold = null;
+            previewReceiver.invokeMethodAsync('PreviewAsync', card.dataset.previewType,
+                Number(card.dataset.previewId), card.querySelector('.m-poster-name')?.textContent || 'Avance')
+                .catch(() => { pendingClick = null; });
+        }, 550);
+        hold = { timer, x: e.clientX, y: e.clientY };
+    }, true);
+    document.addEventListener('pointermove', e => {
+        if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) cancelHold();
+    }, true);
+    for (const event of ['pointerup','pointercancel','scroll','visibilitychange'])
+        document.addEventListener(event, cancelHold, true);
+    document.addEventListener('contextmenu', e => { if (previewCard(e)) e.preventDefault(); }, true);
+    document.addEventListener('click', e => {
+        if (!pendingClick || performance.now() - pendingClick.at > 4000) return;
+        if (pendingClick.card === previewCard(e) || e.target.matches?.('.m-preview .m-overlay-scrim')) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            pendingClick = null;
+        }
+    }, true);
+
+    document.addEventListener('load', event => {
+        const art = event.target;
+        if (!art.matches?.('[data-detail-art]')) return;
+        const hero = art.closest('.m-detail-hero');
+        if (!hero) return;
+        const sample = new Image();
+        sample.crossOrigin = 'anonymous';
+        sample.onload = () => {
+            if (!hero.isConnected || sample.src !== art.src) return;
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 12;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return;
+            ctx.drawImage(sample, 0, 0, 12, 12);
+            let pixels;
+            try { pixels = ctx.getImageData(0,0,12,12).data; } catch { return; }
+            let weight = 0, rgb = [0,0,0];
+            for (let i=0; i<pixels.length; i+=4) {
+                const [r,g,b] = pixels.subarray(i,i+3);
+                const max = Math.max(r,g,b);
+                if (max < 40 || Math.min(r,g,b) > 225) continue;
+                const w = 1 + (max-Math.min(r,g,b)) ** 2;
+                weight += w;
+                for(let j=0;j<3;j++) rgb[j] += pixels[i+j]*w;
+            }
+            if (!weight) return;
+            hero.style.setProperty('--art-tone', rgb.map(c=>Math.round(c/weight)).join(','));
+        };
+        sample.src = art.src;
+    }, true);
+
     window.streamHubMobile = {
+        enablePreviews: receiver => { previewReceiver = receiver; },
         scrollTop: () => window.scrollTo(0, 0),
         pausePlayer: player => player?.querySelector('video')?.pause(),
         observeCatalog
