@@ -44,6 +44,7 @@
         player.sample = { media, at: now, time, playing };
         player.progress = ended ? 100 : Math.min(94.9, time * 100 / duration);
         if (Number.isFinite(time)) player.seconds = time;
+        if (Number.isFinite(duration) && duration > 0) player.duration = duration;
         if (!force && player.lastSent && now - player.lastSent < 5000) return;
         player.lastSent = now;
         player.finished = ended;
@@ -88,7 +89,7 @@
                 data.type === 'vidrift:progress', Number.isFinite(data.speed) && data.speed > 0 ? data.speed : 1);
     }
 
-    for (const type of ['loadedmetadata', 'play', 'timeupdate', 'pause', 'ended', 'seeking', 'waiting']) {
+    for (const type of ['loadedmetadata', 'play', 'timeupdate', 'pause', 'ended', 'seeking', 'seeked', 'waiting']) {
         document.addEventListener(type, event => {
             const video = event.target;
             if (!(video instanceof HTMLVideoElement) || !video.matches('.inline-playback-screen > video')) return;
@@ -149,6 +150,33 @@
             clearInterval(timer);
         }, 2000);
     }, true);
+
+    // Escritorio: minuto de los reproductores en iframe sin protocolo propio (puente inyectado en los marcos).
+    // Al entrar en otro servidor salta al minuto en el que estabas.
+    const ownProtocol = new Set(['koddo', 'vidrift', 'viduki', 'cinextream', 'vidzee']);
+    window.addEventListener('message', event => {
+        const data = event.data;
+        if (data?.kind !== 'streamhub-frame-playback' || !window.streamHubDesktopPopupGuard) return;
+        const frame = [...document.querySelectorAll('iframe[data-player-frame]')]
+            .find(candidate => candidate.contentWindow === event.source);
+        if (!frame || ownProtocol.has(frame.dataset.playerProvider)) return;
+        const { time, duration } = data;
+        if (!Number.isFinite(time) || !Number.isFinite(duration) || time <= 0 || duration < 60 || time > duration + 2) return;
+        const player = stateFor(frame);
+        if (!player) return;
+        if (!player.restored.has(frame)) {
+            player.restored.add(frame);
+            const target = player.seconds ?? (player.progress > 0 ? duration * player.progress / 100 : 0);
+            if (target > 0 && player.progress < 95 && target < duration - 10 && Math.abs(target - time) > 8) {
+                player.sample = null;
+                frame.contentWindow?.postMessage({ kind: 'streamhub-frame-resume', seconds: target }, '*');
+                return;
+            }
+        }
+        const ended = data.ended === true && time >= duration - 5;
+        report(frame, Math.min(time, duration), duration, data.playing !== true || ended, ended, data.playing === true,
+            Number.isFinite(data.rate) && data.rate > 0 ? data.rate : 1);
+    });
 
     window.addEventListener('message', event => {
         if (event.origin === 'https://www.viduki.net' &&
@@ -274,6 +302,15 @@
             players.set(section, { callback });
             const video = section.querySelector('.inline-playback-screen > video');
             if (video) restore(video);
+        },
+        checkpoint(section) {
+            if (!section?.isConnected) return null;
+            const video = section.querySelector('.inline-playback-screen > video');
+            const player = stateFor(video ?? section);
+            const seconds = video ? video.currentTime : player?.seconds;
+            const duration = video ? video.duration : player?.duration;
+            if (!Number.isFinite(seconds) || seconds <= 0 || !Number.isFinite(duration) || duration <= 0) return null;
+            return { seconds, duration, ended: video?.ended ?? player?.finished ?? false, effective: player?.effective ?? 0 };
         },
         syncVidRift,
         reportNative(media, { seconds, duration, paused, ended, rate }) {

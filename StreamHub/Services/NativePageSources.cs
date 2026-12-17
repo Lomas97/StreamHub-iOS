@@ -36,9 +36,122 @@ internal sealed class VivariumPageSource : IMediaSourceProvider
     }
 }
 
-internal sealed class CuevanaPageSource(HttpClient client) : IMediaSourceProvider
+internal sealed class JkAnimePageSource(HttpClient client, ITmdbClient? tmdb = null) : IMediaSourceProvider
 {
-    private static readonly Uri Origin = new($"https://{NativePageAddresses.CuevanaHost}/");
+    private static readonly Regex Result = new(
+        """<div\s+class="anime__item__text"[^>]*>\s*<ul>(?<type>.*?)</ul>\s*<h5>\s*<a\s+href="(?<url>[^"]+)"[^>]*>(?<title>[^<]+)</a>""",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
+
+    public string Id => AnimeCatalog.JkAnimeId;
+    public string Name => "JKAnime";
+    public bool Supports(string mediaType) => mediaType is "movie" or "tv";
+    public bool SearchesByTitle => true;
+
+    public async Task<IReadOnlyList<SourceMatch>> SearchAsync(SourceQuery query, CancellationToken ct)
+    {
+        if (!query.IsAnime || !Supports(query.MediaType)) return [];
+        // JKAnime nombra sus fichas en romaji, que no suele coincidir con el título español, inglés ni japonés.
+        string[] titles = [.. (await ReadRomajiAsync(query, ct)).Take(2).Concat(query.SearchTitles())
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
+        var normalized = titles.Select(CuevanaPageMetadata.Normalize).Where(title => title.Length != 0)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var title in titles.Take(5))
+        {
+            var search = AnimeCatalog.JkAnimeSearch(title, query.OriginalLanguage, query.IsAnime);
+            if (search is null) continue;
+            var html = await ReadPageAsync(search, ct);
+            if (html is null) continue;
+            var matches = FindMatches(html, query.MediaType, normalized);
+            if (matches.Length == 1) return [new(query.Title, query.Year, matches[0].AbsoluteUri, [])];
+        }
+        return [];
+    }
+
+    private async Task<IReadOnlyList<string>> ReadRomajiAsync(SourceQuery query, CancellationToken ct)
+    {
+        if (tmdb is null || query.TmdbId is not > 0 || query.OriginalLanguage != "ja") return [];
+        try { return await tmdb.GetAlternativeTitlesAsync(query.MediaType, query.TmdbId.Value, ct); }
+        catch (TmdbException) when (!ct.IsCancellationRequested) { return []; }
+    }
+
+    internal static Uri[] FindMatches(string html, string kind, HashSet<string> titles)
+    {
+        var category = kind == "tv" ? "Serie" : "Pelicula";
+        return [.. Result.Matches(html).Cast<Match>()
+            .Where(item => (item.Groups["type"].Value.Contains($">{category}</li>", StringComparison.OrdinalIgnoreCase) || kind == "tv" && item.Groups["type"].Value.Contains(">ONA</li>", StringComparison.OrdinalIgnoreCase)) &&
+                titles.Contains(CuevanaPageMetadata.Normalize(WebUtility.HtmlDecode(item.Groups["title"].Value).Trim())))
+            .Select(item => Uri.TryCreate(WebUtility.HtmlDecode(item.Groups["url"].Value), UriKind.Absolute, out var url) ? url : null)
+            .OfType<Uri>().Where(url => AnimeCatalog.IsJkAnimePage(url) && url.Segments.Length == 2).Distinct()];
+    }
+
+    private static readonly Regex Server = new(
+        """<a\s[^>]*\bclass="servers\b[^"]*"[^>]*\bhref="#option(?<index>[0-9]{1,2})"\s*>\s*(?<name>[^<]{1,40}?)\s*</a>""",
+        RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+
+    internal static IReadOnlyList<(int Index, string Name)> FindServers(string html) =>
+        [.. Server.Matches(html).Cast<Match>()
+            .Select(item => (int.Parse(item.Groups["index"].Value, CultureInfo.InvariantCulture),
+                WebUtility.HtmlDecode(item.Groups["name"].Value).Trim()))
+            .Where(item => item.Item2.Length != 0).DistinctBy(item => item.Item1)];
+
+    internal static Uri? FindSeason(string html, string slug, int season)
+    {
+        var mark = new Regex(FormattableString.Invariant(
+            $@"\A{Regex.Escape(slug)}-(?:{season}(?:st|nd|rd|th)-season|season-{season}|{season}(?:st|nd|rd|th)?-temporada|temporada-{season}|s{season}|{season})(?:-|\z)"),
+            RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+        Uri[] found = [.. Result.Matches(html).Cast<Match>()
+            .Where(item => Regex.IsMatch(item.Groups["type"].Value, @">\s*(?:Serie|ONA)\s*</li>", RegexOptions.IgnoreCase))
+            .Select(item => Uri.TryCreate(WebUtility.HtmlDecode(item.Groups["url"].Value), UriKind.Absolute, out var url) ? url : null)
+            .OfType<Uri>().Where(url => AnimeCatalog.IsJkAnimePage(url) && url.Segments.Length == 2 &&
+                mark.IsMatch(url.Segments[1].TrimEnd('/'))).Distinct()];
+        return found.Length == 1 ? found[0] : null;
+    }
+
+    public async Task<SourcePlayback> GetPlaybackAsync(SourceMatch match, SourceEpisode? episode, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(match.Locator, UriKind.Absolute, out var page) || !AnimeCatalog.IsJkAnimePage(page))
+            return new(null, []);
+        var number = episode is null ? 1 : episode.Number;
+        if (episode is { Season: > 1 })
+        {
+            // JKAnime publica cada temporada en otra ficha («...-2nd-season», «...-season-2»).
+            var slug = page.Segments[1].TrimEnd('/');
+            var search = AnimeCatalog.JkAnimeSearch(slug.Replace('-', ' '), "ja", animated: true);
+            var html = search is null ? null : await ReadPageAsync(search, ct);
+            if (html is not null && FindSeason(html, slug, episode.Season) is { } seasonPage) page = seasonPage;
+            else number = 0;
+        }
+        if (number > 0)
+        {
+            var chapter = new Uri(page, FormattableString.Invariant($"{number}/"));
+            if (await ReadPageAsync(chapter, ct) is { } html &&
+                html.Contains("id=\"marcar_visto\"", StringComparison.OrdinalIgnoreCase) &&
+                html.Contains(FormattableString.Invariant($"data-numero=\"{number}\""), StringComparison.Ordinal))
+            {
+                // Cada servidor de JKAnime es una opción del selector, como los de HDFull.
+                var servers = FindServers(html);
+                return new(chapter, servers.Count == 0
+                    ? [new(chapter, PlaybackMode.DesktopPage, Name, null, null, null, SourceId: Id)]
+                    : [.. servers.Select(server => new PlaybackSource(AnimeCatalog.JkAnimeServer(chapter, server.Index),
+                        PlaybackMode.DesktopPage, $"{Name} · {server.Name}", null, null, null, SourceId: Id))]);
+            }
+        }
+        return new(page, [new(page, PlaybackMode.DesktopPage, "JKAnime (elige el episodio)", null, null, null, SourceId: Id)]);
+    }
+
+    private async Task<string?> ReadPageAsync(Uri address, CancellationToken ct)
+    {
+        using var response = await client.GetAsync(address, ct);
+        return response.IsSuccessStatusCode ? await response.Content.ReadAsStringAsync(ct) : null;
+    }
+}
+
+/// <summary>Solo lo registra el móvil: Cuevana se ofrece servidor a servidor en lugar de abrir su página.</summary>
+public sealed class CuevanaServerOptions;
+
+internal sealed class CuevanaPageSource(HttpClient client, ITmdbClient? tmdb = null, CuevanaServerOptions? servers = null) : IMediaSourceProvider
+{
+    private static Uri Origin => new($"https://{NativePageAddresses.CuevanaDomains.Current}/");
     public string Id => NativePageAddresses.CuevanaId;
     public string Name => "Cuevana (página)";
     public bool SearchesByTitle => true;
@@ -48,7 +161,7 @@ internal sealed class CuevanaPageSource(HttpClient client) : IMediaSourceProvide
     {
         if (!Supports(query.MediaType) || string.IsNullOrWhiteSpace(query.Year)) return [];
         var prefix = query.MediaType == "movie" ? "/pelicula/" : "/serie/";
-        var titles = query.SearchTitles();
+        var titles = await CuevanaPageMetadata.SearchTitlesAsync(query, tmdb, ct);
         var seen = new HashSet<Uri>();
         CuevanaRequestException? failure = null;
         foreach (var title in titles)
@@ -69,7 +182,7 @@ internal sealed class CuevanaPageSource(HttpClient client) : IMediaSourceProvide
                 if (query.MediaType == "movie" && CuevanaPageMetadata.MatchesMovie(document, titles, query.Year))
                 {
                     var playback = ReadPlayer(candidate, document);
-                    return [new(title, query.Year, candidate.AbsoluteUri, playback.Options)];
+                    return [new(title, query.Year, playback.Page!.AbsoluteUri, playback.Options)];
                 }
                 if (query.MediaType == "tv")
                 {
@@ -106,11 +219,59 @@ internal sealed class CuevanaPageSource(HttpClient client) : IMediaSourceProvide
 
     private SourcePlayback ReadPlayer(Uri page, string html)
     {
+        page = new UriBuilder(page) { Host = Origin.IdnHost }.Uri;
         var markup = HDFullHtml.VisibleMarkup(html);
         if (!HDFullHtml.Tags(markup, "div").Any(tag => tag.GetValueOrDefault("id") == "player") ||
             !HDFullHtml.Tags(markup, "li").Any(tag => tag.ContainsKey("data-server")))
             return new(page, [], "Cuevana no publicó servidores en el reproductor de esa ficha.");
+        if (servers is not null && Servers(page, html) is { Count: > 0 } options) return new(page, options);
         return new(page, [new(page, PlaybackMode.DesktopPage, "Reproductor de la página", null, null, null, SourceId: Id)]);
+    }
+
+    // Cada <li data-server> del reproductor, con el idioma de su pestaña. El enlace de Cuevana envuelve el
+    // reproductor real en ?v=<base64>; se abre ese directamente para evitar la capa de anuncios de Cuevana.
+    internal static IReadOnlyList<PlaybackSource> Servers(Uri page, string html)
+    {
+        var result = new List<PlaybackSource>();
+        var start = html.IndexOf("id=\"player\"", StringComparison.Ordinal);
+        if (start < 0) return result;
+        var block = html[start..Math.Min(html.Length, start + 200_000)];
+        foreach (Match tab in Regex.Matches(block, @"<li class=""tab-video-item"">(?<body>.*?)</ul>\s*</li>", RegexOptions.Singleline))
+        {
+            var body = tab.Groups["body"].Value;
+            var label = Regex.Match(body, @"class=""tab-item-name"">\s*(?<name>[^<]{1,60})").Groups["name"].Value.Trim();
+            var (audio, code) = label.ToLowerInvariant() switch
+            {
+                var l when l.Contains("latino") => ("Latino", "es-MX"),
+                var l when l.Contains("español") || l.Contains("espanol") || l.Contains("castellano") => ("Castellano", "es-ES"),
+                var l when l.Contains("subtitulado") || l.Contains("vose") => ("Subtitulado", "en-US"),
+                _ => ((string?)null, (string?)null)
+            };
+            foreach (Match server in Regex.Matches(body,
+                         @"<li[^>]*\bdata-server=""(?<url>[^""]{1,2048})""[^>]*>\s*<span>\s*(?<name>[^<]{1,60}?)\s*</span>"))
+            {
+                if (!Uri.TryCreate(WebUtility.HtmlDecode(server.Groups["url"].Value), UriKind.Absolute, out var wrapper) ||
+                    wrapper is not { Scheme: "https", UserInfo.Length: 0, IsDefaultPort: true }) continue;
+                var target = Unwrap(wrapper) ?? wrapper;
+                var name = Regex.Replace(server.Groups["name"].Value, @"^Servidor\s+", "", RegexOptions.IgnoreCase).Trim();
+                result.Add(new(target, PlaybackMode.Embed, $"Cuevana · {name}", audio, audio is null ? label : null, null,
+                    LanguageCode: code, SourceId: NativePageAddresses.CuevanaId));
+            }
+        }
+        return result;
+    }
+
+    private static Uri? Unwrap(Uri wrapper)
+    {
+        var value = QueryHelpers.ParseQuery(wrapper.Query).TryGetValue("v", out var encoded) ? encoded.ToString() : null;
+        if (string.IsNullOrEmpty(value) || value.Length > 2048) return null;
+        try
+        {
+            var text = Encoding.UTF8.GetString(Convert.FromBase64String(value.PadRight(value.Length + (4 - value.Length % 4) % 4, '=')));
+            return Uri.TryCreate(text, UriKind.Absolute, out var target) &&
+                target is { Scheme: "https", UserInfo.Length: 0, IsDefaultPort: true } ? target : null;
+        }
+        catch (FormatException) { return null; }
     }
 
     private async Task<string> ReadAsync(Uri url, CancellationToken ct)
