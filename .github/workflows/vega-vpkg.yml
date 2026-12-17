@@ -1,0 +1,61 @@
+name: StreamHub Vega VPKG
+
+# Compila la app de StreamHub para Fire TV con Vega OS (StreamHub.TV/vega) con el SDK oficial de Amazon en Ubuntu.
+# Sin secretos: compilar no necesita cuenta; instalar en un Fire TV sí (vega devmode login, en el PC del usuario).
+on:
+  workflow_dispatch:
+  push:
+    branches: ['vega/**']
+
+jobs:
+  vpkg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Dependencias del SDK
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential jq lz4 curl
+      - name: Instalar el SDK de Vega
+        env:
+          NONINTERACTIVE: 'true'
+          FORCE_ASCII: 'true'
+        run: |
+          curl -fsSL https://sdk-installer.vega.labcollab.net/get_vvm.sh -o get_vvm.sh
+          bash get_vvm.sh
+          source ~/vega/env
+          vega --version
+          echo "$HOME/vega/bin" >> "$GITHUB_PATH"
+      - name: Proyecto a partir de la plantilla vegaWebview
+        run: |
+          source ~/vega/env
+          vega project list-templates
+          vega project generate --template vegaWebview --name streamhub --packageId com.streamhub.tv --outputDir app
+          cp StreamHub.TV/vega/manifest.toml app/manifest.toml
+          mkdir -p app/src app/assets/image app/assets/launcher
+          cp StreamHub.TV/vega/src/App.tsx app/src/App.tsx
+          cp StreamHub.TV/vega/assets/image/streamhub_icon.png app/assets/image/
+          cp StreamHub.TV/tizen/launcher.js StreamHub.TV/tizen/launcher.css StreamHub.TV/tizen/icon.png app/assets/launcher/
+          sed 's#<script src="launcher.js"></script>#<script>window.StreamHubPlatform = '"'"'vega'"'"';</script><script src="launcher.js"></script>#' \
+            StreamHub.TV/tizen/index.html > app/assets/launcher/index.html
+          grep -q StreamHubPlatform app/assets/launcher/index.html
+          find app -maxdepth 2 -not -path '*/node_modules*' | sort
+      - name: Compilar el .vpkg
+        working-directory: app
+        run: |
+          source ~/vega/env
+          npm install --no-audit --no-fund
+          vega exec vpt validate manifest.toml || true
+          npm run build:app
+          find build -name '*.vpkg' -exec ls -l {} \;
+      - uses: actions/upload-artifact@v4
+        with:
+          name: streamhub-vega
+          path: app/build/**/*.vpkg
+          if-no-files-found: error
+          retention-days: 14
+      - name: Limpiar
+        if: always()
+        run: rm -rf ~/vega app/node_modules

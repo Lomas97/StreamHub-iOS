@@ -1,0 +1,14 @@
+html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #090c15; color: #eff5f8;
+  font-family: "Samsung One", "SamsungOne", Roboto, sans-serif; }
+body { background: radial-gradient(ellipse at 70% 0%, #262344 0%, #131829 40%, #090c15 88%); }
+main { position: absolute; left: 192px; top: 180px; width: 1536px; }
+h1 { font-size: 64px; margin: 0 0 40px; }
+h1 img { width: 76px; height: 64px; vertical-align: middle; margin-right: 24px; }
+p { font-size: 32px; line-height: 1.45; color: #d0d5e7; }
+.error { color: #ffb4b4; min-height: 40px; }
+input, button { font-size: 36px; padding: 18px 30px; border-radius: 14px; border: 3px solid #ffffff55; background: #262d45; color: #fff; }
+input { width: 520px; }
+button { margin: 24px 20px 0 0; }
+input:focus, button:focus { outline: 6px solid #f3efff; outline-offset: 6px; background: #3a4266; }
+small { font-size: 22px; color: #8d95ad; }
+[hidden] { display: none !important; }

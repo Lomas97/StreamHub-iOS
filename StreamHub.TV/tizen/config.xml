@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Lanzador de StreamHub para televisores Samsung (Tizen). Solo guarda la dirección del PC principal y abre
+     su interfaz TV; no contiene catálogo, credenciales ni tokens. La versión debe coincidir con
+     TvEndpoints.LauncherVersion del servidor. -->
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
+        id="https://streamhub.local/tv" version="1.0.0" viewmodes="maximized">
+    <tizen:application id="StrmHubTV1.StreamHub" package="StrmHubTV1" required_version="4.0"/>
+    <content src="index.html"/>
+    <icon src="icon.png"/>
+    <name>StreamHub</name>
+    <description>StreamHub en el televisor: abre la biblioteca del PC principal de casa.</description>
+    <feature name="http://tizen.org/feature/screen.size.all"/>
+    <feature name="http://tizen.org/feature/tv.inputdevice"/>
+    <access origin="*" subdomains="true"/>
+    <tizen:allow-navigation>*</tizen:allow-navigation>
+    <tizen:privilege name="http://tizen.org/privilege/internet"/>
+    <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+    <tizen:profile name="tv-samsung"/>
+    <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable"
+                   encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>

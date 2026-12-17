@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, initial-scale=1">
+<title>StreamHub</title>
+<link rel="stylesheet" href="launcher.css">
+</head>
+<body>
+<main>
+  <h1><img src="icon.png" alt="">StreamHub</h1>
+  <section id="setup" hidden>
+    <p>Escribe la dirección del PC principal. La ves en el PC en <b>StreamHub → Ajustes → PC principal → Televisores</b>
+       (activa allí «Permitir Samsung y Hisense»).</p>
+    <p id="message" class="error"></p>
+    <form id="form" autocomplete="off">
+      <input id="address" type="text" inputmode="decimal" aria-label="Dirección del PC" placeholder="192.168.1.20">
+      <button type="submit">Conectar</button>
+    </form>
+  </section>
+  <section id="leaving" hidden>
+    <p>¿Salir de StreamHub?</p>
+    <button id="stay" type="button">Volver a StreamHub</button>
+    <button id="quit" type="button">Salir</button>
+    <button id="change" type="button">Cambiar de PC</button>
+  </section>
+  <p id="connecting" hidden>Conectando con el PC principal…</p>
+  <p><small id="version"></small></p>
+</main>
+<script src="launcher.js"></script>
+</body>
+</html>
