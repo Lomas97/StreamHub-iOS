@@ -47,6 +47,8 @@ public class TmdbClient(HttpClient http, IMemoryCache cache, IOptions<TmdbOption
         IEnumerable<int>? providerIds = null, int? genreId = null, int page = 1, string? extraQuery = null, CancellationToken ct = default)
     {
         var providers = providerIds is null ? "" : string.Join('|', providerIds.OrderBy(i => i));
+        if (providers == ProviderCatalog.ShudderId.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            region = ProviderCatalog.RegionFor(ProviderCatalog.ShudderId, region);
         var url = $"discover/{mediaType}?language={language}&watch_region={region}&page={page}";
                 if (extraQuery is null || !extraQuery.Contains("sort_by")) url += "&sort_by=popularity.desc";
                 if (!string.IsNullOrEmpty(extraQuery)) url += "&" + extraQuery.TrimStart('&');
@@ -180,6 +182,22 @@ public class TmdbClient(HttpClient http, IMemoryCache cache, IOptions<TmdbOption
         [property: System.Text.Json.Serialization.JsonPropertyName("file_path")] string? Path,
         [property: System.Text.Json.Serialization.JsonPropertyName("iso_639_1")] string? Language,
         [property: System.Text.Json.Serialization.JsonPropertyName("vote_count")] int VoteCount);
+
+    // Títulos japoneses en alfabeto latino, primero los marcados como romaji.
+    public async Task<IReadOnlyList<string>> GetAlternativeTitlesAsync(string mediaType, int id, CancellationToken ct = default)
+    {
+        if (mediaType is not ("movie" or "tv") || id <= 0) return [];
+        var path = FormattableString.Invariant($"{mediaType}/{id}/alternative_titles");
+        var response = await CachedAsync($"alternative:{path}", ConfigTtl, token => GetAsync<AlternativeTitleList>(path, token), ct);
+        return [.. (response?.Results ?? response?.Titles ?? [])
+            .Where(item => item.Country == "JP" && item.Title is { Length: > 0 } title && title.All(letter => letter < '\u0250'))
+            .OrderByDescending(item => item.Type?.Contains("maji", StringComparison.OrdinalIgnoreCase) == true)
+            .Select(item => item.Title!)];
+    }
+
+    private sealed record AlternativeTitleList(List<AlternativeTitle>? Results, List<AlternativeTitle>? Titles);
+    private sealed record AlternativeTitle(string? Title, string? Type,
+        [property: System.Text.Json.Serialization.JsonPropertyName("iso_3166_1")] string? Country);
 
     private async Task<T?> CachedAsync<T>(string key, TimeSpan ttl, Func<CancellationToken, Task<T?>> factory, CancellationToken ct) where T : class
     {

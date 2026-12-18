@@ -35,6 +35,10 @@ public sealed partial class Main
         public int Page { get; set; } = 1;
         public bool More { get; set; } = true;
         public bool Loading { get; set; }
+        public LocalTitle[]? WeeklyTop { get; set; }
+        public bool TopUsesPopularity { get; set; }
+        public List<LocalTitle> PlatformWatchlist { get; set; } = [];
+        public LocalTitle[] SagaFilms { get; set; } = [];
         public string? Error { get; set; }
     }
 
@@ -44,7 +48,8 @@ public sealed partial class Main
 
     private Task OpenDocumentariesAsync() => OpenCatalogAsync(DocumentariesView);
 
-    private Task ExplorePlatformAsync(int id) => OpenCatalogAsync("movie", genre: 0, platform: id);
+    private Task ExplorePlatformAsync(int id) =>
+        OpenCatalogAsync(id == AnimeCatalog.CrunchyrollId ? "tv" : "movie", genre: 0, platform: id);
 
     private async Task OpenCatalogAsync(string section, string? type = null, int? genre = null, int? platform = null)
     {
@@ -74,7 +79,52 @@ public sealed partial class Main
         if (listing.More && listing.Items.Count > 0 && listing.Error is null) observeCatalogTail = true;
         var filters = LoadCatalogFiltersAsync(listing, ct);
         var results = listing.Items.Count == 0 && listing.More ? ReadCatalogPageAsync(listing, ct) : Task.CompletedTask;
-        await Task.WhenAll(filters, results);
+        var weeklyTop = selection.Platform > 0 && listing.WeeklyTop is null
+            ? LoadWeeklyTopAsync(listing, ct) : Task.CompletedTask;
+        var watchlist = selection.Platform > 0 ? LoadPlatformWatchlistAsync(listing, ct) : Task.CompletedTask;
+        await Task.WhenAll(filters, results, weeklyTop, watchlist);
+    }
+
+    private async Task LoadPlatformWatchlistAsync(CatalogListing listing, CancellationToken ct)
+    {
+        var filter = listing.Filter;
+        try
+        {
+            var entries = await PlatformWeeklyTop.FilterAvailableAsync(Catalog, PendingLibraryItems,
+                item => (item.Type, item.Id), filter.Platform, filter.Region, 20, ct);
+            if (ct.IsCancellationRequested || CurrentCatalog != listing) return;
+            listing.PlatformWatchlist = entries;
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    private async Task LoadWeeklyTopAsync(CatalogListing listing, CancellationToken ct)
+    {
+        var filter = listing.Filter;
+        var result = await OptionalAsync(async () => await PlatformWeeklyTop.LoadAsync(Catalog,
+            filter.Platform, filter.Language, filter.Region, ct));
+        if (ct.IsCancellationRequested || CurrentCatalog != listing || result is null) return;
+        listing.WeeklyTop = Cards(result.Items);
+        listing.TopUsesPopularity = result.UsesPopularity;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private PlatformInfo? SelectedCatalogPlatform
+    {
+        get
+        {
+            var listing = CurrentCatalog;
+            if (listing is null || listing.Filter.Platform <= 0) return null;
+            var id = listing.Filter.Platform;
+            if (ProviderCatalog.All.FirstOrDefault(platform => platform.ProviderId == id) is { } known)
+                return known;
+            if (HomePlatformChoices.FirstOrDefault(platform => platform.ProviderId == id) is { } chosen)
+                return new(chosen.Key, id, chosen.Name, chosen.Logo);
+            var provider = listing.Platforms?.FirstOrDefault(platform => platform.ProviderId == id) ??
+                platforms.FirstOrDefault(platform => platform.ProviderId == id);
+            return new("other", id, provider?.ProviderName ?? "Plataforma seleccionada", provider?.LogoPath);
+        }
     }
 
     private async Task LoadCatalogFiltersAsync(CatalogListing listing, CancellationToken ct)

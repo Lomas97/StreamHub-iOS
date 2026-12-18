@@ -17,8 +17,13 @@
         if (!cur) { all[0].focus(); return; }
         const c = center(cur);
         let best = null, bestScore = Infinity;
+        // En televisores, al entrar en otra tarjeta se aterriza en su enlace, no en sus botones rápidos.
+        const tv = document.documentElement.hasAttribute('data-tv-platform');
+        const card = cur.closest('.media-card');
         for (const el of all) {
             if (el === cur) continue;
+            if (tv && !el.matches('.media-card-link') && el.closest('.media-card') &&
+                el.closest('.media-card') !== card) continue;
             const p = center(el);
             const dx = p.x - c.x, dy = p.y - c.y;
             let main, cross;
@@ -32,6 +37,14 @@
         }
         if (best) best.focus();
     }
+
+    document.addEventListener('click', event => {
+        if (hybrid || !event.isTrusted || !window.streamhub?.isDesktopHost()) return;
+        const link = event.target.closest?.('a[data-platform-ranking]');
+        if (!link) return;
+        event.preventDefault();
+        window.chrome.webview.postMessage({ kind: 'streamhub-platform-ranking', url: link.href });
+    });
 
     document.addEventListener('keydown', e => {
         if (hybrid) return;
@@ -61,8 +74,11 @@
     window.streamhub = {
         hasHDFullViewer: () => window.streamHubHDFullViewer === true,
         hasInlineDesktopPlayer: () => window.streamHubInlineDesktopPlayer === true,
+        // Televisor vinculado (Samsung, Hisense…): las páginas de reproductor van en un marco con sandbox.
+        isTvHost: () => document.documentElement.hasAttribute('data-tv-platform'),
         isDesktopHost: () => !!window.chrome?.webview && (window.streamHubDesktopPopupGuard === true ||
             document.documentElement.hasAttribute("data-streamhub-desktop")),
+        move,
         focusFirst: () => {
             const el = Array.from(document.querySelectorAll('main ' + sel)).find(visible);
             if (el) el.focus();
