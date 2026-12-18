@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Components.WebView.Maui;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific;
+using Microsoft.Maui.LifecycleEvents;
 using StreamHub.Mobile;
 using StreamHub.Services;
 using Foundation;
@@ -29,10 +30,21 @@ internal static class MauiProgram
             edition, "ios", Microsoft.Maui.ApplicationModel.AppInfo.Current.Version,
             Microsoft.Maui.ApplicationModel.AppInfo.Current.BuildString, typeof(MauiProgram).Assembly,
             uri => Microsoft.Maui.ApplicationModel.Launcher.Default.TryOpenAsync(uri));
+        TmdbDefaultToken.UseFile(Path.Combine(NSBundle.MainBundle.BundlePath, TmdbDefaultToken.FileName));
+        var hdfullAccount = Path.Combine(NSBundle.MainBundle.BundlePath, "streamhub-hdfull-default.json");
+        if (File.Exists(hdfullAccount))
+        {
+            var options = new HDFullOptions();
+            options.LoadDefaultAccount(hdfullAccount);
+            builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(options));
+        }
         builder.Services.AddSingleton<IDeviceSecrets, KeychainSecrets>();
         builder.Services.AddSingleton<IProviderPlayer, ProviderPlayer>();
         builder.Services.AddSingleton<IPairingScanner, PairingScanner>();
         builder.Services.AddSingleton<IProfilePhotoPicker, ProfilePhotoPicker>();
+        builder.Services.AddSingleton<IHomeWidget, IosHomeShortcuts>();
+        builder.ConfigureLifecycleEvents(events => events.AddiOS(ios => ios.PerformActionForShortcutItem(
+            (application, shortcutItem, completionHandler) => completionHandler(IosHomeShortcuts.Open(shortcutItem)))));
         return builder.Build();
     }
 }
