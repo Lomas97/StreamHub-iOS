@@ -195,3 +195,6 @@ a:focus, a:focus-visible { outline: .25rem solid var(--accent); transform: scale
 }
 #blazor-error-ui span, #blazor-error-ui .reload { margin-inline-start: .6rem; }
 #blazor-error-ui .dismiss { position: absolute; inset: .35rem .55rem auto auto; color: inherit; background: transparent; border: 0; font-size: 1.5rem; }
+.player-pointer-idle, .player-pointer-idle * { cursor: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAEklEQVR4nGNgGAWjYBSMAggAAAQQAAFVN1rQAAAAAElFTkSuQmCC) 0 0, default !important; }
+/* Con el reproductor ampliado, la barra de la página no debe asomar a la derecha. */
+html:has(.inline-playback-screen:is(.player-viewport, .player-provider-viewport)) { overflow: hidden !important; scrollbar-gutter: auto !important; }
