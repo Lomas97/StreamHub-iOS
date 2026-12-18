@@ -88,9 +88,137 @@ internal sealed class MobileLibrarySync(HttpClient http, LocalState local, IDevi
         }, ct);
     }
 
+    internal sealed record Device(string Name, string Host, int Port, bool Linked);
+
+    /// <summary>Pide al PC vinculado que abra este título (el escritorio lo recoge en unos segundos).</summary>
+    internal async Task<Result> LaunchAsync(int profile, string type, int id, int season, int episode, CancellationToken ct)
+    {
+        var link = await ReadLinkAsync(profile);
+        if (link?.Fingerprint is null || LanPairingCode.Origin(link.Address.AbsoluteUri) is null)
+            return new("Vincula este perfil con el QR del PC principal (Ajustes).");
+        try
+        {
+            using var pinned = createTransport(link.Fingerprint, TimeSpan.FromSeconds(8));
+            using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(link.Address, $"api/lanzar/{link.Profile}"));
+            message.Headers.Authorization = new("Bearer", link.Token);
+            message.Content = JsonContent.Create(new { tipo = type, id, temporada = season, episodio = episode });
+            using var response = await pinned.SendAsync(message, ct);
+            if (response.StatusCode == HttpStatusCode.NoContent) return new("Enviado al PC.", true, link.Address.AbsoluteUri);
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                return new("El PC rechazó el vínculo. Vuelve a vincularlo con su QR.");
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                return new("El PC no tiene activada la función. Actualiza StreamHub en el PC.");
+            return new($"El PC respondió HTTP {(int)response.StatusCode}.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        { return new("No se pudo conectar con el PC. ¿Está encendido y en el mismo wifi?"); }
+    }
+
+    /// <summary>Busca StreamHub en el wifi (difusión UDP; solo se obtiene nombre y puerto) y marca el vinculado a este perfil.</summary>
+    internal async Task<IReadOnlyList<Device>> DiscoverAsync(int profile, CancellationToken ct)
+    {
+        var link = await ReadLinkAsync(profile);
+        var found = new Dictionary<string, Device>();
+        using var udp = new System.Net.Sockets.UdpClient { EnableBroadcast = true };
+        var question = System.Text.Encoding.ASCII.GetBytes("STREAMHUB?");
+        // iOS exige un permiso especial para difundir (broadcast); por eso se pregunta a cada dirección de la red local, una a una.
+        var targets = new HashSet<IPAddress> { IPAddress.Broadcast };
+        if (link is not null && IPAddress.TryParse(link.Address.Host, out var linkedIp)) targets.Add(linkedIp);
+        try
+        {
+            foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up ||
+                    nic.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) continue;
+                foreach (var unicast in nic.GetIPProperties().UnicastAddresses)
+                {
+                    if (unicast.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                    var b = unicast.Address.GetAddressBytes();
+                    if (b[0] == 169) continue;
+                    for (var host = 1; host < 255; host++) targets.Add(new IPAddress([b[0], b[1], b[2], (byte)host]));
+                }
+            }
+        }
+        catch (Exception) { }
+        foreach (var target in targets.Where(t => !t.Equals(IPAddress.Broadcast)).Append(IPAddress.Broadcast))
+        {
+            try { await udp.SendAsync(question, new System.Net.IPEndPoint(target, 5077), ct); }
+            catch (System.Net.Sockets.SocketException) { }
+            catch (ObjectDisposedException) { break; }
+        }
+        using var window = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        window.CancelAfter(TimeSpan.FromSeconds(2.5));
+        try
+        {
+            while (true)
+            {
+                var received = await udp.ReceiveAsync(window.Token);
+                try
+                {
+                    using var json = JsonDocument.Parse(received.Buffer);
+                    var root = json.RootElement;
+                    if (!root.TryGetProperty("streamhub", out _)) continue;
+                    var name = root.TryGetProperty("nombre", out var n) ? n.GetString() ?? "PC" : "PC";
+                    var port = root.TryGetProperty("puerto", out var p) && p.TryGetInt32(out var value) ? value : 0;
+                    var host = received.RemoteEndPoint.Address.ToString();
+                    var linked = link is not null && (link.Address.Host == host ||
+                        string.Equals(link.Address.Host, name, StringComparison.OrdinalIgnoreCase));
+                    found[host] = new(name.Length > 40 ? name[..40] : name, host, port, linked);
+                }
+                catch (JsonException) { }
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        // Si la difusión no llega (algunos routers la bloquean) pero hay un PC vinculado, se ofrece igualmente.
+        if (link is not null && !found.Values.Any(d => d.Linked))
+            found[link.Address.Host] = new(link.Address.Host, link.Address.Host, link.Address.Port, true);
+        return [.. found.Values.OrderByDescending(d => d.Linked).ThenBy(d => d.Name)];
+    }
+
+    private (int Profile, Link Connection)? translator;
+    internal bool CanTranslate(int profile) => translator?.Profile == profile;
+    internal async Task<IReadOnlyList<SubtitleCue>> TranslateAsync(int profile, IReadOnlyList<SubtitleCue> cues, CancellationToken ct)
+    {
+        if (translator is not { } target || target.Profile != profile || target.Connection != await ReadLinkAsync(profile) ||
+            target.Connection.Fingerprint is not { } pin || cues.Count == 0) return [];
+        var link = target.Connection;
+        using var client = createTransport(pin, TimeSpan.FromMinutes(3));
+        using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(link.Address, $"api/library-sync/{link.Profile}"));
+        message.Headers.Authorization = new("Bearer", link.Token);
+        message.Headers.Add("X-Subtitle-Translation", "en-es");
+        message.Content = JsonContent.Create(cues.Select(c => c.Text));
+        using var result = await client.SendAsync(message, ct);
+        if (!result.IsSuccessStatusCode) return [];
+        var lines = await result.Content.ReadFromJsonAsync<string[]>(cancellationToken: ct);
+        if (lines is null || lines.Length != cues.Count || lines.Any(string.IsNullOrWhiteSpace)) return [];
+        return cues.Select((c, i) => c with { Text = lines[i] }).ToArray();
+    }
+
+    private (int Profile, Link Connection, string Revision)? lastSync;
+
+    private TaskCompletionSource resumed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>La app vuelve al primer plano: corta la espera y sincroniza ya (también tras un fallo).</summary>
+    internal void Wake() => Interlocked.Exchange(ref resumed, new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+
+    internal async Task WaitAsync(int profile, TimeSpan delay, CancellationToken ct)
+    {
+        using var wake = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var tasks = new List<Task> { Task.Delay(delay, wake.Token), local.LocalChange.WaitAsync(wake.Token), resumed.Task.WaitAsync(wake.Token) };
+        // En espera tras un fallo no se escucha al PC (fallaría al instante y el bucle no esperaría).
+        if (delay <= TimeSpan.FromSeconds(25) && lastSync is { } last && last.Profile == profile && last.Connection.Fingerprint is { } pin)
+            tasks.Add(LibrarySyncTransport.WaitAsync(last.Connection.Address, last.Connection.Profile,
+                last.Connection.Token, pin, last.Revision, wake.Token));
+        await Task.WhenAny(tasks);
+        wake.Cancel();
+        try { await Task.WhenAll(tasks); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        await Task.Delay(350, ct);
+    }
+
     public async Task<Result?> SyncAsync(int profile, CancellationToken ct)
     {
         if (!await gate.WaitAsync(0, ct)) return null;
+        lastSync = null;
         string? address = null;
         try
         {
@@ -114,6 +242,9 @@ internal sealed class MobileLibrarySync(HttpClient http, LocalState local, IDevi
             if (response.StatusCode == HttpStatusCode.Unauthorized) return new("El PC rechazó el código de vinculación.", Address: address);
             if (response.StatusCode == HttpStatusCode.Forbidden) return new("El PC no autorizó esta conexión.", Address: address);
             if (!response.IsSuccessStatusCode) return new($"El PC respondió HTTP {(int)response.StatusCode}. Se conservaron tus cambios.", Address: address);
+            translator = response.Headers.TryGetValues("X-Subtitle-Available", out var langs) &&
+                langs.Contains("en-es") ? (profile, link) : null;
+            if (LibrarySyncTransport.Revision(response) is { } revision) lastSync = (profile, link, revision);
             var received = await response.Content.ReadFromJsonAsync<LibrarySyncSnapshot>(cancellationToken: ct);
             if (!LibrarySyncTransport.ValidSnapshot(received, link.Profile) ||
                 LibrarySyncRules.RestoreConfirmedAvatar(received!, outgoing.Avatar) is not { } confirmed)
