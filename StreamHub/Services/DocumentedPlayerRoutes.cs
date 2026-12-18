@@ -17,7 +17,7 @@ internal static class DocumentedPlayerRoutes
         "https://www.viduki.net/1/movie/{0}", "https://www.viduki.net/1/tv/{0}/{1}/{2}");
 
     internal static DirectoryEmbedDefinition FrameXTv { get; } = new("framextv", "FrameXTV", "https://framextv.cc/api",
-        "https://framextv.xyz/embed/{0}?autoplay=1&muted=1", "https://framextv.xyz/embed/{0}/{1}/{2}?autoplay=1&muted=1");
+        "https://framextv.fun/embed/{0}?autoplay=1&muted=1", "https://framextv.fun/embed/{0}/{1}/{2}?autoplay=1&muted=1");
 
     internal static IReadOnlyList<DirectoryEmbedDefinition> WatchPages { get; } =
     [
