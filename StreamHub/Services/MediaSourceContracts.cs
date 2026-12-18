@@ -3,7 +3,7 @@ namespace StreamHub.Services;
 public sealed record SourceQuery(string Title, string? OriginalTitle, string? Year, string MediaType, string Language,
     string? OriginalLanguage = null, int? TmdbId = null, string? ImdbId = null,
     string? SpanishTitle = null, string? EnglishTitle = null, string? CatalogLanguage = null,
-    string? PosterPath = null, string? BackdropPath = null)
+    string? PosterPath = null, string? BackdropPath = null, bool IsAnime = false)
 {
     internal string[] SearchTitles() => new[] { SpanishTitle ?? Title, OriginalTitle, EnglishTitle, Title }
         .OfType<string>().Select(title => title.Trim()).Where(title => title.Length != 0)
