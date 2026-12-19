@@ -47,6 +47,8 @@ public class TmdbClient(HttpClient http, IMemoryCache cache, IOptions<TmdbOption
         IEnumerable<int>? providerIds = null, int? genreId = null, int page = 1, string? extraQuery = null, CancellationToken ct = default)
     {
         var providers = providerIds is null ? "" : string.Join('|', providerIds.OrderBy(i => i));
+        if (providers == ProviderCatalog.ShudderId.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            region = ProviderCatalog.RegionFor(ProviderCatalog.ShudderId, region);
         var url = $"discover/{mediaType}?language={language}&watch_region={region}&page={page}";
                 if (extraQuery is null || !extraQuery.Contains("sort_by")) url += "&sort_by=popularity.desc";
                 if (!string.IsNullOrEmpty(extraQuery)) url += "&" + extraQuery.TrimStart('&');
@@ -118,6 +120,16 @@ public class TmdbClient(HttpClient http, IMemoryCache cache, IOptions<TmdbOption
                 ?? TmdbPage<MediaSummary>.Empty;
 
         var first = await Lookup(q, 1);
+        // Si ningún resultado se parece a lo escrito sin espacios («southpark», «sout hpark»), se prueba partiendo la palabra en dos.
+        var compact = Compact(q);
+        if (first.Results.Count > 0 && HasTitleMatch(first, compact)) return page == 1 ? first : await Lookup(q, page);
+        var splits = SplitVariants(q).ToArray();
+        if (splits.Length > 0)
+        {
+            var attempts = await Task.WhenAll(splits.Select(term => Lookup(term, 1)));
+            for (var i = 0; i < attempts.Length; i++)
+                if (HasTitleMatch(attempts[i], compact)) return page == 1 ? attempts[i] : await Lookup(splits[i], page);
+        }
         if (first.Results.Count > 0) return page == 1 ? first : await Lookup(q, page);
         // Only retry empty searches. Prefer transpositions near the end of longer words.
         foreach (var candidate in SpellingVariants(q).Take(5))
@@ -127,6 +139,29 @@ public class TmdbClient(HttpClient http, IMemoryCache cache, IOptions<TmdbOption
             if (corrected.Results.Count > 0) return page == 1 ? corrected : await Lookup(candidate, page);
         }
         return first;
+    }
+
+    private static string Compact(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        var builder = new System.Text.StringBuilder();
+        foreach (var c in text.Normalize(System.Text.NormalizationForm.FormD))
+            if (char.IsLetterOrDigit(c)) builder.Append(char.ToLowerInvariant(c));
+        return builder.ToString();
+    }
+
+    internal static bool HasTitleMatch(TmdbPage<MediaSummary> page, string compact) =>
+        compact.Length > 0 && page.Results.Any(r => Compact(r.DisplayTitle).Contains(compact, StringComparison.Ordinal) ||
+            Compact(r.OriginalTitle ?? r.OriginalName).Contains(compact, StringComparison.Ordinal));
+
+    /// <summary>Partes de una palabra pegada o mal espaciada en dos (a partir de la mitad), p. ej. «southpark» → «south park».</summary>
+    internal static IEnumerable<string> SplitVariants(string query)
+    {
+        if (query.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > 2) yield break;
+        var letters = new string(query.Where(char.IsLetter).Select(char.ToLowerInvariant).ToArray());
+        if (letters.Length is < 6 or > 30) yield break;
+        foreach (var cut in Enumerable.Range(3, letters.Length - 5).OrderBy(i => Math.Abs(i - letters.Length / 2.0)).Take(6))
+            yield return letters[..cut] + " " + letters[cut..];
     }
 
     internal static IEnumerable<string> SpellingVariants(string query)
@@ -180,6 +215,22 @@ public class TmdbClient(HttpClient http, IMemoryCache cache, IOptions<TmdbOption
         [property: System.Text.Json.Serialization.JsonPropertyName("file_path")] string? Path,
         [property: System.Text.Json.Serialization.JsonPropertyName("iso_639_1")] string? Language,
         [property: System.Text.Json.Serialization.JsonPropertyName("vote_count")] int VoteCount);
+
+    // Títulos japoneses en alfabeto latino, primero los marcados como romaji.
+    public async Task<IReadOnlyList<string>> GetAlternativeTitlesAsync(string mediaType, int id, CancellationToken ct = default)
+    {
+        if (mediaType is not ("movie" or "tv") || id <= 0) return [];
+        var path = FormattableString.Invariant($"{mediaType}/{id}/alternative_titles");
+        var response = await CachedAsync($"alternative:{path}", ConfigTtl, token => GetAsync<AlternativeTitleList>(path, token), ct);
+        return [.. (response?.Results ?? response?.Titles ?? [])
+            .Where(item => item.Country == "JP" && item.Title is { Length: > 0 } title && title.All(letter => letter < '\u0250'))
+            .OrderByDescending(item => item.Type?.Contains("maji", StringComparison.OrdinalIgnoreCase) == true)
+            .Select(item => item.Title!)];
+    }
+
+    private sealed record AlternativeTitleList(List<AlternativeTitle>? Results, List<AlternativeTitle>? Titles);
+    private sealed record AlternativeTitle(string? Title, string? Type,
+        [property: System.Text.Json.Serialization.JsonPropertyName("iso_3166_1")] string? Country);
 
     private async Task<T?> CachedAsync<T>(string key, TimeSpan ttl, Func<CancellationToken, Task<T?>> factory, CancellationToken ct) where T : class
     {

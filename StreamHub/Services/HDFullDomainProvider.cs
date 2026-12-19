@@ -26,12 +26,26 @@ public sealed class HDFullDomainProvider(
     public async Task<Uri> GetBaseUriAsync(CancellationToken cancellationToken = default) =>
         (await GetDomainsAsync(cancellationToken))[0];
 
-    public async Task<IReadOnlyList<Uri>> GetDomainsAsync(CancellationToken cancellationToken = default)
+    private DateTimeOffset retryAfter;
+    private volatile Uri[] verified = [];
+
+    public async Task<IReadOnlyList<Uri>> PublishedAsync(CancellationToken ct = default)
+    {
+        await RefreshAsync(ct);
+        return verified;
+    }
+
+    public Task<IReadOnlyList<Uri>> GetDomainsAsync(CancellationToken cancellationToken = default) =>
+        LoadAsync(false, cancellationToken);
+
+    public Task<IReadOnlyList<Uri>> RefreshAsync(CancellationToken ct = default) => LoadAsync(true, ct);
+
+    private async Task<IReadOnlyList<Uri>> LoadAsync(bool force, CancellationToken cancellationToken)
     {
         await refreshLock.WaitAsync(cancellationToken);
         try
         {
-            if (DateTimeOffset.UtcNow < cache.Expires)
+            if (DateTimeOffset.UtcNow < cache.Expires && (!force || DateTimeOffset.UtcNow < retryAfter))
                 return cache.Domains;
 
             var published = new List<Uri>();
@@ -63,6 +77,9 @@ public sealed class HDFullDomainProvider(
                     finalUrl.GetLeftPart(UriPartial.Path), status?.ToString() ?? "sin respuesta", ex.Message);
             }
 
+            if (finalUrl is not { Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0,
+                IdnHost: "dominioshdfull.com" or "www.dominioshdfull.com" }) published.Clear();
+            verified = published.Distinct().ToArray();
             var discovered = published.Count > 0;
             if (!discovered && cache.Domains is not null)
                 published.AddRange(cache.Domains);
@@ -77,6 +94,7 @@ public sealed class HDFullDomainProvider(
             published.Add(Today);
             published.Add(One);
             var domains = published.Distinct().ToArray();
+            if (force || !discovered) retryAfter = DateTimeOffset.UtcNow.AddSeconds(30);
             cache = (domains, DateTimeOffset.UtcNow.AddMinutes(discovered ? 60 : 2));
             logger.LogInformation("HDFull: {Count} dominios candidatos ({Hosts})",
                 domains.Length, string.Join(", ", domains.Select(uri => uri.Host)));

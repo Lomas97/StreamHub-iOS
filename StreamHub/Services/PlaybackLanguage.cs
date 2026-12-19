@@ -12,6 +12,8 @@ internal static class PlaybackLanguage
 
     internal static bool HasVersionAudio(PlaybackSource source) =>
         source.FromCuevana ? IsPreference(source.LanguageCode) :
+        // LaMovie y SoloLatino publican el idioma de cada servidor: salen bajo Latino, Castellano o VOSE.
+        source.SourceId is "lamovie" or NativePageAddresses.SoloLatinoId ? IsPreference(source.LanguageCode) :
         (source.SourceId == "hdfull" || source.Mode == PlaybackMode.Direct) &&
         (IsPreference(source.LanguageCode) || HDFullPlaybackSelection.Classify(source.Audio, source.Subtitles) is not null);
 
