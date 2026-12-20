@@ -78,7 +78,7 @@ public static class ProviderPagePresentation
                         width: 100% !important; height: 100% !important; object-fit: contain !important;
                     }
                 `;
-            } else if (location.origin === 'https://cuevana3n.pro' &&
+            } else if (location.origin === 'https://__CUEVANA_HOST__' &&
                 /^\/(?:pelicula\/[a-z0-9-]+|serie\/[a-z0-9-]+\/episodio-\d+x\d+)\/?$/.test(location.pathname)) {
                 shell = '#player';
                 contents = ['.tabs-video [data-server]', '.video'];
@@ -91,6 +91,28 @@ public static class ProviderPagePresentation
                         width: 100% !important; height: 100% !important; padding: 0 !important;
                         aspect-ratio: auto !important; box-sizing: border-box;
                     }
+                `;
+            } else if (location.origin === 'https://sololatino.net' &&
+                /^\/(?:pelicula\/[a-z0-9-]+|serie\/[a-z0-9-]+\/temporada-\d+\/episodio-[1-9]\d*)$/.test(location.pathname)) {
+                // Solo el bloque del reproductor: pestañas de idioma, botones de servidor y el marco.
+                // El resto de la página (anuncios) no puede abrir ventanas ni sacar al visor de la ficha.
+                try { Object.defineProperty(window, 'open', { value: () => null, configurable: false, writable: false }); } catch { }
+                document.addEventListener('click', event => {
+                    const link = event.target.closest?.('a[href]');
+                    if (link && !link.closest('[data-streamhub-native-shell]') && !link.getAttribute('href').startsWith('#'))
+                        event.preventDefault();
+                }, true);
+                shell = '#player-section';
+                contents = ['#main-player-wrap iframe'];
+                controls = `
+                    [data-streamhub-native-shell] { display: flex !important; flex-direction: column; }
+                    [data-streamhub-native-shell] > :is(.flex, [data-lang-group]) { flex: 0 0 auto; margin: 0 !important; padding: 2px 6px; }
+                    [data-streamhub-native-shell] #btn-expand-player { display: none !important; }
+                    [data-streamhub-native-shell] .player-wrap, [data-streamhub-native-shell] #player-frame {
+                        flex: 1 1 0; min-height: 0; width: 100% !important; height: 100% !important;
+                        aspect-ratio: auto !important; padding: 0 !important; margin: 0 !important;
+                    }
+                    [data-streamhub-native-shell] iframe { width: 100% !important; height: 100% !important; }
                 `;
             } else if (location.origin === 'https://flystream.net' && /^\/(?:movie|tv)\/[1-9]\d*$/.test(location.pathname)) {
                 // FlyStream mounts the phone controls outside .player-slot before creating the video.
@@ -129,6 +151,27 @@ public static class ProviderPagePresentation
                         box-sizing: border-box !important; padding: 0 !important;
                     }
                 `;
+            } else if (location.origin === 'https://jkanime.net' && /^\/[a-z0-9][a-z0-9-]*\/[1-9]\d*\/$/.test(location.pathname)) {
+                // Solo el reproductor del episodio; el servidor elegido en StreamHub llega como ?servidor=N.
+                shell = '#video_box';
+                contents = ['iframe'];
+                controls = `
+                    [data-streamhub-native-shell] iframe {
+                        width: 100% !important; height: 100% !important; aspect-ratio: auto !important;
+                    }
+                `;
+                const server = new URLSearchParams(location.search).get('servidor');
+                if (server && /^\d{1,2}$/.test(server)) {
+                    const choose = () => {
+                        const button = document.querySelector(`a.servers[href="#option${server}"]`);
+                        if (!button) return false;
+                        button.click();
+                        return true;
+                    };
+                    const wait = () => { if (!choose()) setTimeout(wait, 300); };
+                    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wait, { once: true });
+                    else wait();
+                }
             } else return;
             const install = () => {
                 const style = document.createElement('style');
@@ -220,5 +263,6 @@ public static class ProviderPagePresentation
 
     public static string? For(Uri address) =>
         address is { Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0 } &&
-        address.IdnHost is "flystream.net" or "vivarium.st" or NativePageAddresses.CuevanaHost or "arrowtv.st" or "reelix.ac" ? Script : null;
+        (ProviderDomains.Canonical(address.IdnHost) is "flystream.net" or "vivarium.st" or "arrowtv.st" or "reelix.ac" or "jkanime.net" or NativePageAddresses.SoloLatinoHost ||
+         NativePageAddresses.IsCuevana(address)) ? Script.Replace("__CUEVANA_HOST__", address.IdnHost, StringComparison.Ordinal) : null;
 }

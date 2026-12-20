@@ -17,7 +17,7 @@ internal static class DocumentedPlayerRoutes
         "https://www.viduki.net/1/movie/{0}", "https://www.viduki.net/1/tv/{0}/{1}/{2}");
 
     internal static DirectoryEmbedDefinition FrameXTv { get; } = new("framextv", "FrameXTV", "https://framextv.cc/api",
-        "https://framextv.xyz/embed/{0}?autoplay=1&muted=1", "https://framextv.xyz/embed/{0}/{1}/{2}?autoplay=1&muted=1");
+        "https://framextv.fun/embed/{0}?autoplay=1&muted=1", "https://framextv.fun/embed/{0}/{1}/{2}?autoplay=1&muted=1");
 
     internal static IReadOnlyList<DirectoryEmbedDefinition> WatchPages { get; } =
     [
@@ -64,6 +64,10 @@ internal static class DocumentedPlayerRoutes
 
     internal static DirectoryEmbedDefinition? Find(string id) => ById.GetValueOrDefault(id);
 
+    /// <summary>Dominios originales de cada servidor documentado, para vigilar si se mudan.</summary>
+    internal static IEnumerable<(string Name, string Host)> Hosts => ById.Values
+        .Select(definition => (definition.Name, Host: definition.OriginalHost)).DistinctBy(item => item.Host);
+
     internal static bool Matches(string provider, Uri candidate, int tmdbId, int? season, int? episode)
     {
         if (tmdbId <= 0 ||
@@ -81,7 +85,10 @@ internal static class DocumentedPlayerRoutes
 
 internal sealed record DirectoryEmbedDefinition(string Id, string Name, string Documentation, string Movie, string Episode)
 {
-    internal Uri Address(int id, int? season, int? episode) => new(season is null
+    internal string OriginalHost => new Uri(string.Format(CultureInfo.InvariantCulture, Movie, 1)).IdnHost;
+
+    // Con el dominio nuevo si el servidor se ha mudado (ProviderDomains).
+    internal Uri Address(int id, int? season, int? episode) => ProviderDomains.Map(new(season is null
         ? string.Format(CultureInfo.InvariantCulture, Movie, id)
-        : string.Format(CultureInfo.InvariantCulture, Episode, id, season, episode));
+        : string.Format(CultureInfo.InvariantCulture, Episode, id, season, episode)));
 }

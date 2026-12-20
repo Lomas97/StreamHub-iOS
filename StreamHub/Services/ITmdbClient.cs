@@ -25,5 +25,7 @@ public interface ITmdbClient
         Task.FromResult<CollectionSummary?>(null);
     Task<string?> GetTitleLogoAsync(string mediaType, int id, string language, CancellationToken ct = default) =>
         Task.FromResult<string?>(null);
+    Task<IReadOnlyList<string>> GetAlternativeTitlesAsync(string mediaType, int id, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<string>>([]);
     Task<string> GetImageUrlAsync(string? path, string size = "w500", CancellationToken ct = default);
 }
