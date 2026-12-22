@@ -78,19 +78,116 @@ public static class ProviderPagePresentation
                         width: 100% !important; height: 100% !important; object-fit: contain !important;
                     }
                 `;
-            } else if (location.origin === 'https://cuevana3n.pro' &&
-                /^\/(?:pelicula\/[a-z0-9-]+|serie\/[a-z0-9-]+\/episodio-\d+x\d+)\/?$/.test(location.pathname)) {
+            } else if (location.origin === 'https://cinehaxplus.com' &&
+                /^\/(?:pelicula\/[a-z0-9-]+-\d{4}|serie\/[a-z0-9-]+\/temporada\/\d+\/episodio\/[1-9]\d*)$/.test(location.pathname)) {
+                // Su reproductor propio (menú de idioma dentro) y, debajo, sus menús de audio y servidor. Arranca solo.
+                shell = '#watch .player[data-player]';
+                contents = ['.facade'];
+                controls = `
+                    [data-streamhub-native-shell] { display: flex !important; flex-direction: column; }
+                    [data-streamhub-native-shell] > .facade {
+                        flex: 1 1 0; min-height: 0; width: 100% !important; height: auto !important;
+                        aspect-ratio: auto !important; margin: 0 !important; border-radius: 0 !important;
+                    }
+                    [data-streamhub-native-shell] > .pl-bar { flex: 0 0 auto; margin: 0 !important; }
+                    [data-streamhub-native-shell] :is(.mp, .cfp-player, .cfp-screen, .cfp-frame, .plyr, .facade-poster, .facade-poster img) {
+                        width: 100% !important; height: 100% !important; max-height: none !important; aspect-ratio: auto !important;
+                    }
+                    [data-streamhub-native-shell] .plyr__video-wrapper { height: 100% !important; aspect-ratio: auto !important; }
+                    [data-streamhub-native-shell] video { object-fit: contain !important; }
+                    .mm-ad-below-player { display: none !important; }
+                `;
+                // Su reproductor lee la lista de anuncios (antes y a mitad de la película) de #mp-config:
+                // se vacía antes de que arranque, como haría un bloqueador de anuncios.
+                const noAds = () => {
+                    const config = document.getElementById('mp-config');
+                    if (!config || config.dataset.streamhubNoAds) return;
+                    try {
+                        const value = JSON.parse(config.textContent);
+                        value.ads = [];
+                        value.adCount = 0;
+                        delete value.house;
+                        delete value.mid;
+                        config.textContent = JSON.stringify(value);
+                        config.dataset.streamhubNoAds = '1';
+                    } catch { }
+                };
+                document.addEventListener('readystatechange', noAds);
+                new MutationObserver(noAds).observe(document, { childList: true, subtree: true });
+                let tries = 0;
+                const start = () => {
+                    const facade = document.querySelector('#watch .player[data-player] > .facade');
+                    if (facade?.classList.contains('is-playing')) return;
+                    const play = facade?.querySelector(':scope > .facade-play');
+                    if (play) { play.click(); return; }
+                    if (++tries < 40) setTimeout(start, 250);
+                };
+                if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+                else start();
+            } else if (location.origin === 'https://miradetodo.lol' && location.pathname.startsWith('/busqueda/')) {
+                // MiraDeTodo añade un sufijo al azar a sus fichas: desde su búsqueda se salta a la que coincide con el título.
+                // Si no aparece, la búsqueda se queda a la vista para elegir a mano.
+                const wanted = /^#streamhub=(pelicula|serie\.(\d+)\.(\d+))\.([a-z0-9~-]+)$/.exec(location.hash);
+                if (!wanted) return;
+                const slugs = wanted[4].split('~');
+                const kind = wanted[1] === 'pelicula' ? 'pelicula' : 'serie';
+                // Muchas fichas llevan un sufijo «-z» y tres letras («the-matrix-zgdg»); otras no («generacion-matrix»).
+                const pattern = new RegExp(`^/${kind}/([a-z0-9-]+?)(?:-z[a-z]{3})?/?$`);
+                const go = () => {
+                    for (const link of document.querySelectorAll(`a[href*="/${kind}/"]`)) {
+                        const address = new URL(link.href, location.href);
+                        const found = address.origin === location.origin && pattern.exec(address.pathname);
+                        if (!found || !slugs.includes(found[1])) continue;
+                        const slug = address.pathname.split('/')[2];
+                        location.replace(kind === 'pelicula' ? `/pelicula/${slug}/` : `/episodio/${slug}-${wanted[2]}x${wanted[3]}/`);
+                        return true;
+                    }
+                    return false;
+                };
+                let tries = 0;
+                const wait = () => { if (!go() && ++tries < 40) setTimeout(wait, 250); };
+                if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wait, { once: true });
+                else wait();
+                return;
+            } else if ((location.origin === 'https://__CUEVANA_HOST__' &&
+                /^\/(?:pelicula\/[a-z0-9-]+|serie\/[a-z0-9-]+\/episodio-\d+x\d+)\/?$/.test(location.pathname)) ||
+                (location.origin === 'https://miradetodo.lol' &&
+                /^\/(?:pelicula\/[a-z0-9-]+|episodio\/[a-z0-9-]+-\d+x\d+)\/?$/.test(location.pathname))) {
+                // Cuevana y MiraDeTodo usan la misma plantilla: pestañas de idioma con sus opciones y el marco del vídeo.
                 shell = '#player';
                 contents = ['.tabs-video [data-server]', '.video'];
                 controls = `
                     [data-streamhub-native-shell] { display: flex !important; flex-direction: column; }
-                    [data-streamhub-native-shell] .tabs-video { flex: 0 0 auto; position: relative; z-index: 1; }
-                    [data-streamhub-native-shell] .video { flex: 1 1 0; min-height: 0; padding: 0 !important; }
+                    [data-streamhub-native-shell] .tabs-video { flex: 0 0 auto; position: relative; z-index: 3; }
+                    /* Sus menús de idioma y proveedor caen encima del vídeo: el vídeo queda en una capa inferior. */
+                    [data-streamhub-native-shell] .video { flex: 1 1 0; min-height: 0; padding: 0 !important; position: relative; z-index: 0; }
                     [data-streamhub-native-shell] .video-sandbox,
                     [data-streamhub-native-shell] .video-sandbox iframe {
                         width: 100% !important; height: 100% !important; padding: 0 !important;
                         aspect-ratio: auto !important; box-sizing: border-box;
                     }
+                `;
+            } else if (location.origin === 'https://sololatino.net' &&
+                /^\/(?:pelicula\/[a-z0-9-]+|serie\/[a-z0-9-]+\/temporada-\d+\/episodio-[1-9]\d*)$/.test(location.pathname)) {
+                // Solo el bloque del reproductor: pestañas de idioma, botones de servidor y el marco.
+                // El resto de la página (anuncios) no puede abrir ventanas ni sacar al visor de la ficha.
+                try { Object.defineProperty(window, 'open', { value: () => null, configurable: false, writable: false }); } catch { }
+                document.addEventListener('click', event => {
+                    const link = event.target.closest?.('a[href]');
+                    if (link && !link.closest('[data-streamhub-native-shell]') && !link.getAttribute('href').startsWith('#'))
+                        event.preventDefault();
+                }, true);
+                shell = '#player-section';
+                contents = ['#main-player-wrap iframe'];
+                controls = `
+                    [data-streamhub-native-shell] { display: flex !important; flex-direction: column; }
+                    [data-streamhub-native-shell] > :is(.flex, [data-lang-group]) { flex: 0 0 auto; margin: 0 !important; padding: 2px 6px; }
+                    [data-streamhub-native-shell] #btn-expand-player { display: none !important; }
+                    [data-streamhub-native-shell] .player-wrap, [data-streamhub-native-shell] #player-frame {
+                        flex: 1 1 0; min-height: 0; width: 100% !important; height: 100% !important;
+                        aspect-ratio: auto !important; padding: 0 !important; margin: 0 !important;
+                    }
+                    [data-streamhub-native-shell] iframe { width: 100% !important; height: 100% !important; }
                 `;
             } else if (location.origin === 'https://flystream.net' && /^\/(?:movie|tv)\/[1-9]\d*$/.test(location.pathname)) {
                 // FlyStream mounts the phone controls outside .player-slot before creating the video.
@@ -129,6 +226,27 @@ public static class ProviderPagePresentation
                         box-sizing: border-box !important; padding: 0 !important;
                     }
                 `;
+            } else if (location.origin === 'https://jkanime.net' && /^\/[a-z0-9][a-z0-9-]*\/[1-9]\d*\/$/.test(location.pathname)) {
+                // Solo el reproductor del episodio; el servidor elegido en StreamHub llega como ?servidor=N.
+                shell = '#video_box';
+                contents = ['iframe'];
+                controls = `
+                    [data-streamhub-native-shell] iframe {
+                        width: 100% !important; height: 100% !important; aspect-ratio: auto !important;
+                    }
+                `;
+                const server = new URLSearchParams(location.search).get('servidor');
+                if (server && /^\d{1,2}$/.test(server)) {
+                    const choose = () => {
+                        const button = document.querySelector(`a.servers[href="#option${server}"]`);
+                        if (!button) return false;
+                        button.click();
+                        return true;
+                    };
+                    const wait = () => { if (!choose()) setTimeout(wait, 300); };
+                    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wait, { once: true });
+                    else wait();
+                }
             } else return;
             const install = () => {
                 const style = document.createElement('style');
@@ -220,5 +338,6 @@ public static class ProviderPagePresentation
 
     public static string? For(Uri address) =>
         address is { Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0 } &&
-        address.IdnHost is "flystream.net" or "vivarium.st" or NativePageAddresses.CuevanaHost or "arrowtv.st" or "reelix.ac" ? Script : null;
+        (ProviderDomains.Canonical(address.IdnHost) is "flystream.net" or "vivarium.st" or "arrowtv.st" or "reelix.ac" or "jkanime.net" or NativePageAddresses.SoloLatinoHost or NativePageAddresses.MiraDeTodoHost or NativePageAddresses.CineHaxHost ||
+         NativePageAddresses.IsCuevana(address)) ? Script.Replace("__CUEVANA_HOST__", address.IdnHost, StringComparison.Ordinal) : null;
 }
