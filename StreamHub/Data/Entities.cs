@@ -81,6 +81,7 @@ public class HDFullAccount
     public string Username { get; set; } = "";
     public string Origin { get; set; } = "";
     public string? ProtectedCookies { get; set; }
+    public bool UseOwnAccount { get; set; }
     public Guid LinkId { get; set; }
 }
 public sealed class PersonalList
