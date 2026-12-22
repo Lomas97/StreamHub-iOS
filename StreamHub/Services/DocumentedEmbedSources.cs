@@ -73,7 +73,7 @@ internal sealed class DirectoryEmbedSource(DirectoryEmbedDefinition definition, 
     internal static bool HasUnknownAudio(string? id) =>
         id == "vidlink" || id == Viduki.Id || id == FrameXTv.Id || All.Any(provider => provider.Id == id);
 
-    internal static bool HasPlaybackEvidence(string? id) => id is "vidzee" or "cinextream";
+    internal static bool HasPlaybackEvidence(string? id) => id is "vidzee" or "cinextream" or "vidgold" or "vidly";
 
     protected override Uri EmbedUrl(int id, SourceEpisode? episode) =>
         definition.Address(id, episode?.Season, episode?.Number);

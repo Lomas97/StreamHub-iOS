@@ -30,12 +30,12 @@ public sealed class PhoneHDFullStore(IDeviceSecrets secrets)
     private static string Serialize(CookieContainer jar) => JsonSerializer.Serialize(jar.GetAllCookies()
         .Where(c => !c.Expired).Select(c => new SavedCookie(c.Name, c.Value, c.Path, c.Expires, c.HttpOnly)).ToArray());
 
-    public Task LinkAsync(int id, string username, Uri origin, CookieContainer cookies, CancellationToken ct)
+    public Task LinkAsync(int id, string username, Uri origin, CookieContainer cookies, CancellationToken ct, bool useOwnAccount = true)
     {
         ct.ThrowIfCancellationRequested();
         return secrets.WriteAsync(Key(id), JsonSerializer.Serialize(new HDFullAccount {
             ProfileId = id, Username = username, Origin = origin.AbsoluteUri,
-            LinkId = Guid.NewGuid(), ProtectedCookies = Serialize(cookies) }));
+            LinkId = Guid.NewGuid(), ProtectedCookies = Serialize(cookies), UseOwnAccount = useOwnAccount }));
     }
 
     public async Task UpdateCookiesAsync(HDFullAccount account, Uri origin, CookieContainer? cookies, CancellationToken ct)
