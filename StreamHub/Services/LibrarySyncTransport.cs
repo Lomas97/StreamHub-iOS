@@ -20,8 +20,42 @@ internal sealed class LibrarySyncTransport
             !LanPairingCode.IsHex(token, 64)) throw new InvalidOperationException("Vínculo de biblioteca inválido.");
         var message = new HttpRequestMessage(HttpMethod.Post, new Uri(address, $"api/library-sync/{profile}"));
         message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        Identify(message);
         message.Content = JsonContent.Create(changes);
         return message;
+    }
+
+    // El PC principal lo muestra en su lista de dispositivos sincronizados.
+    private static void Identify(HttpRequestMessage message)
+    {
+        var mobile = OperatingSystem.IsIOS() || OperatingSystem.IsAndroid();
+        message.Headers.TryAddWithoutValidation("User-Agent",
+            OperatingSystem.IsIOS() ? "StreamHub-iPhone/1" : OperatingSystem.IsAndroid() ? "StreamHub-Android/1" : "StreamHub-PC/1");
+        var name = mobile ? "" : new string(Environment.MachineName.Where(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_').Take(40).ToArray());
+        if (name.Length > 0) message.Headers.TryAddWithoutValidation("X-StreamHub-Device", name);
+    }
+
+    internal static string? Revision(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("X-Library-Revision", out var values) &&
+        values.FirstOrDefault() is { } value && Guid.TryParseExact(value, "N", out _) ? value : null;
+
+    internal static async Task WaitAsync(Uri address, string profile, string token, string fingerprint,
+        string revision, CancellationToken ct)
+    {
+        if (LanPairingCode.Origin(address.AbsoluteUri) is null || !Guid.TryParseExact(profile, "N", out _) ||
+            !LanPairingCode.IsHex(token, 64) || !LanPairingCode.IsHex(fingerprint, 64)) return;
+        try
+        {
+            using var client = Create(fingerprint, TimeSpan.FromSeconds(24));
+            using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(address, $"api/library-sync/{profile}"));
+            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            message.Headers.Add("X-Library-Wait", revision);
+            Identify(message);
+            using var result = await client.SendAsync(message, ct);
+            if (result.StatusCode == System.Net.HttpStatusCode.NoContent) return;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException) { }
+        await Task.Delay(TimeSpan.FromSeconds(25), ct);
     }
 
     internal static bool ValidSnapshot(LibrarySyncSnapshot? snapshot, string expectedProfile) =>

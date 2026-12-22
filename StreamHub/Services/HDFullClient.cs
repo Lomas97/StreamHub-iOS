@@ -16,6 +16,7 @@ public sealed class HDFullClient(
 {
     private readonly SemaphoreSlim sessionLock = new(1, 1);
     private Session? authenticated;
+    private readonly Dictionary<int, (DateTimeOffset RetryAfter, HDFullException Failure)> defaultLoginFailures = [];
     private readonly Func<CookieContainer, HttpMessageHandler>? sessionTransport;
 
     internal HDFullClient(IHDFullDomainProvider domains, IOptions<HDFullOptions> options,
@@ -29,7 +30,7 @@ public sealed class HDFullClient(
     public Task<HDFullAccountStatus?> GetAccountAsync(CancellationToken ct = default) =>
         WithSessionAsync<HDFullAccountStatus?>(async token =>
         {
-            var account = await ReadActiveAccountAsync(token);
+            var account = await EnsureDefaultAccountAsync(await ReadActiveAccountAsync(token), token);
             if (account is null)
                 return null;
             var origin = new Uri(account.Origin);
@@ -50,45 +51,55 @@ public sealed class HDFullClient(
             }
         }, ct);
 
-    public Task SignInAsync(string username, string password, CancellationToken ct = default) =>
-        WithSessionAsync(async token =>
+    public Task SignInAsync(string username, string password, CancellationToken ct = default, string? loginHost = null) =>
+        WithSessionAsync(token => SignInCoreAsync(username, password, loginHost, token), ct);
+
+    private async Task<bool> SignInCoreAsync(string username, string password, string? loginHost, CancellationToken token, bool useOwnAccount = true)
+    {
+        CheckEnabled();
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
+            throw new HDFullException(HDFullFailure.Credentials, "Introduce el usuario y la contraseña de HDFull.");
+        if (!Uri.TryCreate(options.Value.BaseUrl, UriKind.Absolute, out var configured) ||
+            !HDFullDomainProvider.IsCatalogueOrigin(configured))
+            throw new HDFullException(HDFullFailure.InvalidSource, "Configura un dominio HTTPS válido en HDFull:BaseUrl.");
+
+        var profile = await profiles.EnsureLoadedAsync(token) ??
+            throw new HDFullException(HDFullFailure.Session, "Selecciona un perfil de StreamHub para vincular HDFull.");
+        var origin = HDFullDomainProvider.Root(configured);
+        if (!string.IsNullOrEmpty(loginHost) && loginHost != origin.IdnHost)
         {
-            CheckEnabled();
-            if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
-                throw new HDFullException(HDFullFailure.Credentials, "Introduce el usuario y la contraseña de HDFull.");
-            if (!Uri.TryCreate(options.Value.BaseUrl, UriKind.Absolute, out var configured) ||
-                !HDFullDomainProvider.IsCatalogueOrigin(configured))
-                throw new HDFullException(HDFullFailure.InvalidSource, "Configura un dominio HTTPS válido en HDFull:BaseUrl.");
+            var published = await domains.PublishedAsync(token);
+            origin = published.FirstOrDefault(d => d.IdnHost == loginHost && HDFullDomainProvider.IsCatalogueOrigin(d))
+                ?? throw new HDFullException(HDFullFailure.InvalidSource,
+                    "El directorio ya no confirma ese dominio. Actualiza la lista antes de iniciar sesión.");
+        }
+        using var candidate = CreateSession(origin);
+        await RunAsync(origin, async (session, requestToken) =>
+        {
+            var (loginPage, csrf) = await OpenSessionAsync(session, origin, requestToken);
+            if (loginPage.IdnHost != origin.IdnHost || loginPage.AbsolutePath.TrimEnd('/') != "/login")
+                throw new HDFullException(HDFullFailure.Parse, "HDFull redirigió el formulario de inicio de sesión.");
 
-            var profile = await profiles.EnsureLoadedAsync(token) ??
-                throw new HDFullException(HDFullFailure.Session, "Selecciona un perfil de StreamHub para vincular HDFull.");
-            var origin = HDFullDomainProvider.Root(configured);
-            using var candidate = CreateSession(origin);
-            await RunAsync(origin, async (session, requestToken) =>
-            {
-                var (loginPage, csrf) = await OpenSessionAsync(session, origin, requestToken);
-                if (loginPage.AbsolutePath.TrimEnd('/') != "/login")
-                    throw new HDFullException(HDFullFailure.Parse, "HDFull redirigió el formulario de inicio de sesión.");
-
-                await ReadAsync(session, new Uri(origin, "a/login"), "autenticación", requestToken,
-                    new() { ["__csrf_magic"] = csrf, ["username"] = username.Trim(),
-                        ["password"] = password, ["action"] = "login" }, loginPage);
-                await VerifyAuthenticatedAsync(session, requestToken, signingIn: true);
-                return true;
-            }, token, candidate);
-            if (profiles.Current?.Id != profile.Id)
-                throw new HDFullException(HDFullFailure.Session, "El perfil de StreamHub cambió durante la vinculación.");
-            try
-            {
-                await accounts.LinkAsync(profile.Id, username.Trim(), origin, candidate.Cookies, token);
-            }
-            catch (System.Security.Cryptography.CryptographicException)
-            {
-                throw new HDFullException(HDFullFailure.Verification,
-                    "No se pudo cifrar la sesión de HDFull. Comprueba el almacén de claves de StreamHub.");
-            }
+            await ReadAsync(session, new Uri(origin, "a/login"), "autenticación", requestToken,
+                new() { ["__csrf_magic"] = csrf, ["username"] = username.Trim(),
+                    ["password"] = password, ["action"] = "login" }, loginPage);
+            await VerifyAuthenticatedAsync(session, requestToken, signingIn: true);
             return true;
-        }, ct);
+        }, token, candidate);
+        if (profiles.Current?.Id != profile.Id)
+            throw new HDFullException(HDFullFailure.Session, "El perfil de StreamHub cambió durante la vinculación.");
+        try
+        {
+            await accounts.LinkAsync(profile.Id, username.Trim(), origin, candidate.Cookies, token, useOwnAccount);
+        }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            throw new HDFullException(HDFullFailure.Verification,
+                "No se pudo cifrar la sesión de HDFull. Comprueba el almacén de claves de StreamHub.");
+        }
+        defaultLoginFailures.Remove(profile.Id);
+        return true;
+    }
 
     public Task SignOutAsync(CancellationToken ct = default) =>
         WithSessionAsync(async token =>
@@ -124,12 +135,16 @@ public sealed class HDFullClient(
 
         var active = authenticated;
         var signedOrigin = active?.Origin;
-        var available = signedOrigin is null ? await domains.GetDomainsAsync(ct) :
-            new[] { signedOrigin, HDFullDomainProvider.One }.Distinct().ToArray();
+        var available = new Queue<Uri>();
+        if (signedOrigin is not null) available.Enqueue(signedOrigin);
+        else foreach (var candidate in await domains.GetDomainsAsync(ct)) available.Enqueue(candidate);
+        var tried = new HashSet<Uri>();
+        var refreshed = false;
         logger.LogInformation("HDFull buscar: sesión autenticada reutilizada={Authenticated}, dominio fijado={Domain}",
             active is not null, active?.Origin?.Host);
-        foreach (var domain in available)
+        while (available.TryDequeue(out var domain))
         {
+            if (!tried.Add(domain)) continue;
             var existing = domain == signedOrigin ? active : null;
             try
             {
@@ -179,20 +194,24 @@ public sealed class HDFullClient(
                 }, ct, existing);
 
                 completed = true;
-                if (matches.Length > 0)
+                if (matches.Length > 0 || existing is not null)
                     return matches;
             }
             catch (HDFullException ex)
             {
+                if (existing is not null && !AccessFailed(ex)) throw;
+                if (!refreshed && AccessFailed(ex))
+                {
+                    refreshed = true;
+                    available.Clear();
+                    foreach (var candidate in await domains.RefreshAsync(ct))
+                        if (candidate != signedOrigin) available.Enqueue(candidate);
+                }
                 failures.Add(ex);
                 logger.LogInformation("HDFull buscar: dominio={Host}; fallo={Failure}; sesión del perfil={Authenticated}",
                     domain.IdnHost, ex.Failure, existing is not null);
             }
         }
-
-        if (completed && failures.Count > 0 && signedOrigin is not null && signedOrigin != HDFullDomainProvider.One)
-            throw new HDFullException(failures[^1].Failure,
-                $"El buscador de {signedOrigin.IdnHost} no devolvió una ficha coincidente. Falló la consulta al dominio alternativo. {failures[^1].Message}");
 
         if (completed)
             return [];
@@ -202,6 +221,11 @@ public sealed class HDFullClient(
                 $"Cloudflare exige una verificación del navegador en los {failures.Count} dominios de HDFull probados. Abre HDFull en tu navegador para continuar.",
                 new AggregateException(failures));
 
+        if (signedOrigin is not null && failures.Any(e => e.Failure == HDFullFailure.Session))
+            throw new HDFullException(HDFullFailure.DomainDiscovery,
+                $"No se pudo acceder a {signedOrigin.Host}. Los dominios alternativos requieren su propia sesión. Se conserva la cuenta vinculada.",
+                new AggregateException(failures));
+
         var cause = failures.FirstOrDefault(ex => ex.Failure is HDFullFailure.Session or HDFullFailure.Parse)
             ?? failures.FirstOrDefault(ex => ex.Failure == HDFullFailure.Cloudflare)
             ?? failures.FirstOrDefault();
@@ -209,6 +233,9 @@ public sealed class HDFullClient(
             cause?.Message ?? "HDFull no tiene dominios de catálogo disponibles.",
             failures.Count == 0 ? null : new AggregateException(failures));
     }
+
+    private static bool AccessFailed(HDFullException error) => error.Failure is
+        HDFullFailure.Connection or HDFullFailure.Timeout or HDFullFailure.Cloudflare or HDFullFailure.Http;
 
     public Task<HDFullPlayback> ResolvePlaybackAsync(string? url, int? season, int? episode, CancellationToken ct = default) =>
         WithProfileSessionAsync(token => ResolvePlaybackCoreAsync(url, season, episode, token), ct);
@@ -243,6 +270,30 @@ public sealed class HDFullClient(
                 page.IdnHost, page.AbsolutePath, season, episode);
         }
 
+        try { return await ReadPlaybackAsync(page, alternate, ct); }
+        catch (HDFullException error) when (AccessFailed(error))
+        {
+            foreach (var candidate in (await domains.RefreshAsync(ct)).Distinct())
+            {
+                if (candidate.IdnHost == page.IdnHost) continue;
+                try
+                {
+                    // Only the validated catalogue path is portable, never cookies or query parameters.
+                    var result = await ReadPlaybackAsync(new UriBuilder(page) { Host = candidate.IdnHost, Query = "", Fragment = "" }.Uri,
+                        alternate is null ? null : new UriBuilder(alternate) { Host = candidate.IdnHost }.Uri, ct);
+                    if (result.Versions.Any(v => v.Url is not null)) return result;
+                }
+                catch (HDFullException other) when (other.Failure != HDFullFailure.SessionExpired)
+                {
+                    logger.LogInformation("HDFull ficha alternativa {Host}: {Failure}", candidate.IdnHost, other.Failure);
+                }
+            }
+            throw;
+        }
+    }
+
+    private async Task<HDFullPlayback> ReadPlaybackAsync(Uri page, Uri? alternate, CancellationToken ct)
+    {
         var active = authenticated?.Origin?.Host == page.Host ? authenticated : null;
         return await RunAsync(HDFullDomainProvider.Root(page), async (session, token) =>
         {
@@ -420,9 +471,47 @@ public sealed class HDFullClient(
     private Task<T> WithProfileSessionAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken ct) =>
         WithSessionAsync(async token =>
         {
-            var account = await ReadActiveAccountAsync(token);
-            return account is null ? await operation(token) : await UseAccountAsync(account, operation, token);
+            var account = await EnsureDefaultAccountAsync(await ReadActiveAccountAsync(token), token);
+            if (account is null) return await operation(token);
+            try { return await UseAccountAsync(account, operation, token); }
+            catch (HDFullException ex) when (IsDefaultAccount(account) &&
+                ex.Failure is HDFullFailure.SessionExpired or HDFullFailure.Session)
+            {
+                var current = await ReadActiveAccountAsync(token);
+                if (current?.LinkId != account.LinkId) throw;
+                var renewed = await EnsureDefaultAccountAsync(current, token, renew: true);
+                if (renewed is null) throw;
+                return await UseAccountAsync(renewed, operation, token);
+            }
         }, ct);
+
+    private bool IsDefaultAccount(StreamHub.Data.HDFullAccount account) =>
+        !account.UseOwnAccount && options.Value.HasDefaultAccount && string.Equals(account.Username, options.Value.DefaultUsername, StringComparison.Ordinal);
+
+    private async Task<StreamHub.Data.HDFullAccount?> EnsureDefaultAccountAsync(
+        StreamHub.Data.HDFullAccount? account, CancellationToken ct, bool renew = false)
+    {
+        var config = options.Value;
+        if (!config.Enabled || !config.HasDefaultAccount || (account is not null &&
+            (account.UseOwnAccount || (IsDefaultAccount(account) && !renew && account.ProtectedCookies is not null)))) return account;
+
+        var profile = await profiles.EnsureLoadedAsync(ct);
+        if (profile is null) return account;
+        if (defaultLoginFailures.TryGetValue(profile.Id, out var failure) && failure.RetryAfter > DateTimeOffset.UtcNow)
+            throw new HDFullException(failure.Failure.Failure, failure.Failure.Message);
+        try
+        {
+            await SignInCoreAsync(config.DefaultUsername!, config.DefaultPassword!, loginHost: null, ct, useOwnAccount: false);
+            return await accounts.ReadAsync(profile.Id, ct);
+        }
+        catch (HDFullException ex)
+        {
+            var problem = new HDFullException(ex.Failure,
+                $"La cuenta predeterminada de HDFull TV no pudo iniciar sesión. {ex.Message} Puedes vincular otra en Ajustes.");
+            defaultLoginFailures[profile.Id] = (DateTimeOffset.UtcNow.AddMinutes(2), problem);
+            throw problem;
+        }
+    }
 
     private async Task<T> UseAccountAsync<T>(StreamHub.Data.HDFullAccount account,
         Func<CancellationToken, Task<T>> operation, CancellationToken ct)
