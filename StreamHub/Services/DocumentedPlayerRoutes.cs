@@ -4,9 +4,6 @@ namespace StreamHub.Services;
 
 internal static class DocumentedPlayerRoutes
 {
-    internal static DirectoryEmbedDefinition Rive { get; } = new("rive", "Rive", "https://watch.rivestream.app/embed/docs",
-        "https://watch.rivestream.app/embed?type=movie&id={0}",
-        "https://watch.rivestream.app/embed?type=tv&id={0}&season={1}&episode={2}");
     internal static DirectoryEmbedDefinition Chillflix { get; } = new("chillflix", "Chillflix", "https://www.chillflix.lol/player-api",
         "https://www.chillflix.pw/embed/movie/{0}?autoplay=false&watchparty=false&title=false",
         "https://www.chillflix.pw/embed/tv/{0}/{1}/{2}?autoplay=false&watchparty=false&title=false");
@@ -17,7 +14,7 @@ internal static class DocumentedPlayerRoutes
         "https://www.viduki.net/1/movie/{0}", "https://www.viduki.net/1/tv/{0}/{1}/{2}");
 
     internal static DirectoryEmbedDefinition FrameXTv { get; } = new("framextv", "FrameXTV", "https://framextv.cc/api",
-        "https://framextv.xyz/embed/{0}?autoplay=1&muted=1", "https://framextv.xyz/embed/{0}/{1}/{2}?autoplay=1&muted=1");
+        "https://framextv.fun/embed/{0}?autoplay=1&muted=1", "https://framextv.fun/embed/{0}/{1}/{2}?autoplay=1&muted=1");
 
     internal static IReadOnlyList<DirectoryEmbedDefinition> WatchPages { get; } =
     [
@@ -28,7 +25,10 @@ internal static class DocumentedPlayerRoutes
         new("meowtv", "MeowTV", "https://meowtv.ru/",
             "https://meowtv.ru/play/movie/{0}", "https://meowtv.ru/play/tv/{0}/{1}/{2}"),
         new("reelix", "Reelix", "https://reelix.ac/",
-            "https://reelix.ac/watch/movie/{0}", "https://reelix.ac/watch/tv/{0}?season={1}&episode={2}")
+            "https://reelix.ac/watch/movie/{0}", "https://reelix.ac/watch/tv/{0}?season={1}&episode={2}"),
+        // Audio en inglés con cinco servidores propios y subtítulos en muchos idiomas; no se deja meter en un marco.
+        new("cinejoy", "CineJoy", "https://cinejoy.pk/",
+            "https://cinejoy.pk/watch/movie/{0}", "https://cinejoy.pk/watch/tv/{0}/{1}/{2}")
     ];
 
     internal static IReadOnlyList<DirectoryEmbedDefinition> All { get; } =
@@ -56,13 +56,39 @@ internal static class DocumentedPlayerRoutes
         new("vidrock", "vidrock", "https://vidrock.net/",
             "https://vidrock.net/movie/{0}", "https://vidrock.net/tv/{0}/{1}/{2}"),
         new("vixsrc", "VixSrc", "https://vixsrc.to/",
-            "https://vixsrc.to/movie/{0}?autoplay=false", "https://vixsrc.to/tv/{0}/{1}/{2}?autoplay=false")
+            "https://vixsrc.to/movie/{0}?autoplay=false", "https://vixsrc.to/tv/{0}/{1}/{2}?autoplay=false"),
+        // Varios doblajes (castellano, latino…) en su menú «Audio»: FrameAudio del escritorio pone el del perfil.
+        new("vidgold", "VidGold", "https://vidgold.net/",
+            "https://player.vidgold.net/embed/movie/{0}", "https://player.vidgold.net/embed/tv/{0}/{1}/{2}"),
+        new("vidly", "Vidly", "https://vidly.pro/",
+            "https://vidly.pro/movie/{0}", "https://vidly.pro/tv/{0}/{1}/{2}"),
+        // Los servidores de Rive (rivestream.xyz) que no teníamos, con las mismas direcciones que usa su web (23/12).
+        // Helium: varios idiomas; reproduce película y capítulo. VidSrc.to carga por dentro el reproductor de VidSrc.sh.
+        new("helium", "Helium", "https://nxsha.space/",
+            "https://nxsha.space/embed/movie/{0}?lang=es&sub=es&disable_app_ad=true&server=MhPly-[Multi-Lang]",
+            "https://nxsha.space/embed/tv/{0}/{1}/{2}?lang=es&sub=es&disable_app_ad=true&server=MhPly-[Multi-Lang]"),
+        new("cinezo", "Cinezo", "https://player.cinezo.live/",
+            "https://player.cinezo.live/embed/movie/{0}", "https://player.cinezo.live/embed/tv/{0}/{1}/{2}"),
+        new("vidsrc-to", "VidSrc.to", "https://vidsrc.to/",
+            "https://vidsrc.to/embed/movie/{0}", "https://vidsrc.to/embed/tv/{0}/{1}/{2}"),
+        new("vidsrc-me", "VidSrc.me", "https://vsembed.ru/",
+            "https://vsembed.ru/embed/movie/{0}", "https://vsembed.ru/embed/tv/{0}/{1}/{2}"),
+        new("multiembed", "MultiEmbed", "https://multiembed.mov/",
+            "https://multiembed.mov/?video_id={0}&tmdb=1", "https://multiembed.mov/?video_id={0}&tmdb=1&s={1}&e={2}"),
+        new("2embed", "2Embed", "https://www.2embed.cc/",
+            "https://www.2embed.cc/embed/{0}", "https://www.2embed.cc/embedtv/{0}&s={1}&e={2}"),
+        new("vidup", "Vidup", "https://vidup.to/",
+            "https://vidup.to/movie/{0}", "https://vidup.to/tv/{0}/{1}/{2}")
     ];
 
     private static readonly IReadOnlyDictionary<string, DirectoryEmbedDefinition> ById =
-        All.Concat([Viduki, FrameXTv, Rive, Chillflix, VidLink]).Concat(WatchPages).ToDictionary(definition => definition.Id);
+        All.Concat([Viduki, FrameXTv, Chillflix, VidLink]).Concat(WatchPages).ToDictionary(definition => definition.Id);
 
     internal static DirectoryEmbedDefinition? Find(string id) => ById.GetValueOrDefault(id);
+
+    /// <summary>Dominios originales de cada servidor documentado, para vigilar si se mudan.</summary>
+    internal static IEnumerable<(string Name, string Host)> Hosts => ById.Values
+        .Select(definition => (definition.Name, Host: definition.OriginalHost)).DistinctBy(item => item.Host);
 
     internal static bool Matches(string provider, Uri candidate, int tmdbId, int? season, int? episode)
     {
@@ -81,7 +107,10 @@ internal static class DocumentedPlayerRoutes
 
 internal sealed record DirectoryEmbedDefinition(string Id, string Name, string Documentation, string Movie, string Episode)
 {
-    internal Uri Address(int id, int? season, int? episode) => new(season is null
+    internal string OriginalHost => new Uri(string.Format(CultureInfo.InvariantCulture, Movie, 1)).IdnHost;
+
+    // Con el dominio nuevo si el servidor se ha mudado (ProviderDomains).
+    internal Uri Address(int id, int? season, int? episode) => ProviderDomains.Map(new(season is null
         ? string.Format(CultureInfo.InvariantCulture, Movie, id)
-        : string.Format(CultureInfo.InvariantCulture, Episode, id, season, episode));
+        : string.Format(CultureInfo.InvariantCulture, Episode, id, season, episode)));
 }

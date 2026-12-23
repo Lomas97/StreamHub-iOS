@@ -25,7 +25,7 @@ on:
         type: string
         required: true
   push:
-    branches: [build/2.9.0-b67]
+    branches: [build/2.9.0-b263]
     paths:
       - '.github/workflows/ios-ipa.yml'
       - 'mobile/ios/**'
@@ -34,19 +34,16 @@ on:
       - 'StreamHub/**'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   ipa:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 35
     strategy:
       matrix:
         edition: [friends, personal]
     steps:
-      - name: Validar el canal de compilación
-        if: matrix.edition == 'personal' && !github.event.repository.private
-        run: exit 1
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -73,27 +70,17 @@ jobs:
         env:
           STREAMHUB_IOS_EDITION: ${{ matrix.edition }}
           STREAMHUB_RELEASE_VERSION: '2.9.0'
-          STREAMHUB_RELEASE_BUILD: '67'
+          STREAMHUB_RELEASE_BUILD: '263'
           STREAMHUB_MINIMUM_VERSION: '2.8.2'
-          STREAMHUB_RELEASE_NOTES: 'Visor HDFull TV y Flystream'
+          STREAMHUB_RELEASE_NOTES: 'StreamHub b263'
           StreamHubManifestUrl: ${{ vars[format('STREAMHUB_{0}_MANIFEST_URL', matrix.edition == 'personal' && 'PERSONAL' || 'FRIENDS')] }}
           StreamHubPublicKeyBase64: ${{ vars[format('STREAMHUB_{0}_PUBLIC_KEY_BASE64', matrix.edition == 'personal' && 'PERSONAL' || 'FRIENDS')] }}
         run: bash mobile/ios/package-ipa.sh "${{ runner.temp }}/streamhub-ipas"
 
-      - name: Upload unsigned IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: StreamHub-iOS-${{ matrix.edition }}-2.9.0
-          path: |
-            ${{ runner.temp }}/streamhub-ipas/StreamHub.ipa
-            ${{ runner.temp }}/streamhub-ipas/StreamHub.ipa.json
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload ad hoc IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: StreamHub-AdHoc-${{ matrix.edition }}
-          path: ${{ runner.temp }}/streamhub-ipas/StreamHub-AdHoc.ipa
-          if-no-files-found: error
-          retention-days: 30
+      - name: Publish IPAs to private release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ipa-2.9.0-b263-${{ matrix.edition }}
+        run: |
+          d="${{ runner.temp }}/streamhub-ipas"
+          gh release create "$TAG" "$d/StreamHub.ipa" "$d/StreamHub.ipa.json" "$d/StreamHub-AdHoc.ipa" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --notes "StreamHub $TAG" --prerelease

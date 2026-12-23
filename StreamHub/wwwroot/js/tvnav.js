@@ -17,8 +17,13 @@
         if (!cur) { all[0].focus(); return; }
         const c = center(cur);
         let best = null, bestScore = Infinity;
+        // En televisores, al entrar en otra tarjeta se aterriza en su enlace, no en sus botones rápidos.
+        const tv = document.documentElement.hasAttribute('data-tv-platform');
+        const card = cur.closest('.media-card');
         for (const el of all) {
             if (el === cur) continue;
+            if (tv && !el.matches('.media-card-link') && el.closest('.media-card') &&
+                el.closest('.media-card') !== card) continue;
             const p = center(el);
             const dx = p.x - c.x, dy = p.y - c.y;
             let main, cross;
@@ -32,6 +37,14 @@
         }
         if (best) best.focus();
     }
+
+    document.addEventListener('click', event => {
+        if (hybrid || !event.isTrusted || !window.streamhub?.isDesktopHost()) return;
+        const link = event.target.closest?.('a[data-platform-ranking]');
+        if (!link) return;
+        event.preventDefault();
+        window.chrome.webview.postMessage({ kind: 'streamhub-platform-ranking', url: link.href });
+    });
 
     document.addEventListener('keydown', e => {
         if (hybrid) return;
@@ -61,8 +74,11 @@
     window.streamhub = {
         hasHDFullViewer: () => window.streamHubHDFullViewer === true,
         hasInlineDesktopPlayer: () => window.streamHubInlineDesktopPlayer === true,
+        // Televisor vinculado (Samsung, Hisense…): las páginas de reproductor van en un marco con sandbox.
+        isTvHost: () => document.documentElement.hasAttribute('data-tv-platform'),
         isDesktopHost: () => !!window.chrome?.webview && (window.streamHubDesktopPopupGuard === true ||
             document.documentElement.hasAttribute("data-streamhub-desktop")),
+        move,
         focusFirst: () => {
             const el = Array.from(document.querySelectorAll('main ' + sel)).find(visible);
             if (el) el.focus();
@@ -76,6 +92,24 @@
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         },
         copyLink: url => navigator.clipboard.writeText(url),
+        // «Parecidas»: baja hasta el carrusel en cuanto aparece (la información se carga al abrirla).
+        revealSimilar: () => {
+            const started = Date.now();
+            const look = () => {
+                const target = document.getElementById('parecidas');
+                const ready = target && (target.querySelector('[data-carousel]') || target.querySelector('[role="status"]')?.textContent.indexOf('No hay') === 0);
+                if (target && (ready || Date.now() - started > 4000)) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                else if (Date.now() - started < 8000) setTimeout(look, 150);
+            };
+            look();
+        },
+        // Pop y Vidrio: «Parecidas» / «Colección por estreno» se ven bajo la descripción de la ficha.
+        revealShelf: () => {
+            const target = document.getElementById('hero-shelf');
+            if (!target) return;
+            const box = target.getBoundingClientRect();
+            if (box.top < 0 || box.bottom > innerHeight) target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        },
         setTvMode: active => { document.documentElement.toggleAttribute('data-tv-mode', active); },
         setTheme: key => { document.documentElement.setAttribute('data-theme', key || 'streamhub'); }
     };
