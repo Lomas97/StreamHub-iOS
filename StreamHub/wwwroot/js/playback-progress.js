@@ -44,6 +44,7 @@
         player.sample = { media, at: now, time, playing };
         player.progress = ended ? 100 : Math.min(94.9, time * 100 / duration);
         if (Number.isFinite(time)) player.seconds = time;
+        if (Number.isFinite(duration) && duration > 0) player.duration = duration;
         if (!force && player.lastSent && now - player.lastSent < 5000) return;
         player.lastSent = now;
         player.finished = ended;
@@ -63,8 +64,24 @@
             }, retryCompletion);
     }
 
+    // El reproductor del proveedor pasó solo al capítulo siguiente (su botón «Siguiente»): StreamHub marca el actual
+    // como visto y cambia también de capítulo, para que los subtítulos y el progreso sean los del nuevo.
+    function followEpisode(frame, section, data) {
+        if (!section || data.mediaType !== 'tv' || section.dataset.playbackType !== 'tv' ||
+            Number(section.dataset.playbackTmdb) !== Number(data.tmdbId)) return;
+        const season = Number(data.season), episode = Number(data.episode);
+        const currentSeason = Number(section.dataset.playbackSeason), currentEpisode = Number(section.dataset.playbackEpisode);
+        if (!Number.isInteger(season) || !Number.isInteger(episode)) return;
+        const next = (season === currentSeason && episode === currentEpisode + 1) || (season === currentSeason + 1 && episode === 1);
+        const player = stateFor(frame);
+        if (!next || !player || player.followed === player.session) return;
+        player.followed = player.session;
+        void player.callback.invokeMethodAsync('ProviderAdvancedAsync', player.session).catch(() => {});
+    }
+
     function syncVidRift(frame, data, origin) {
         const section = frame.closest('[data-playback-session]');
+        followEpisode(frame, section, data);
         if (!section || Number(section.dataset.playbackTmdb) !== Number(data.tmdbId) ||
             section.dataset.playbackType !== data.mediaType ||
             (data.mediaType === 'tv' && (Number(section.dataset.playbackSeason) !== Number(data.season) ||
@@ -88,7 +105,7 @@
                 data.type === 'vidrift:progress', Number.isFinite(data.speed) && data.speed > 0 ? data.speed : 1);
     }
 
-    for (const type of ['loadedmetadata', 'play', 'timeupdate', 'pause', 'ended', 'seeking', 'waiting']) {
+    for (const type of ['loadedmetadata', 'play', 'timeupdate', 'pause', 'ended', 'seeking', 'seeked', 'waiting']) {
         document.addEventListener(type, event => {
             const video = event.target;
             if (!(video instanceof HTMLVideoElement) || !video.matches('.inline-playback-screen > video')) return;
@@ -111,6 +128,24 @@
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) flushVisiblePlayers();
     });
+
+    // Escritorio: la página del servidor dice que no tiene el vídeo. StreamHub lo marca «No disponible» y pasa al siguiente.
+    function reportMissing(frame, provider) {
+        const player = stateFor(frame);
+        const selection = Number(frame.dataset.playerSelection);
+        if (player && Number.isSafeInteger(selection) && selection > 0 && provider)
+            void player.callback.invokeMethodAsync('ReportEmbedMissingAsync', player.session, selection, provider)
+                .catch(() => {});
+    }
+
+    window.addEventListener('message', event => {
+        if (event.data?.kind !== 'streamhub-frame-missing' || !window.streamHubDesktopPopupGuard) return;
+        const frame = [...document.querySelectorAll('iframe[data-player-frame]')]
+            .find(candidate => candidate.contentWindow === event.source);
+        if (frame?.isConnected) reportMissing(frame, frame.dataset.playerProvider);
+    });
+
+    const verification = { callback: null, session: null, listening: false };
 
     function reportExhausted(frame, provider) {
         const player = stateFor(frame);
@@ -149,6 +184,33 @@
             clearInterval(timer);
         }, 2000);
     }, true);
+
+    // Escritorio: minuto de los reproductores en iframe sin protocolo propio (puente inyectado en los marcos).
+    // Al entrar en otro servidor salta al minuto en el que estabas.
+    const ownProtocol = new Set(['koddo', 'vidrift', 'viduki', 'cinextream', 'vidzee']);
+    window.addEventListener('message', event => {
+        const data = event.data;
+        if (data?.kind !== 'streamhub-frame-playback' || !window.streamHubDesktopPopupGuard) return;
+        const frame = [...document.querySelectorAll('iframe[data-player-frame]')]
+            .find(candidate => candidate.contentWindow === event.source);
+        if (!frame || ownProtocol.has(frame.dataset.playerProvider)) return;
+        const { time, duration } = data;
+        if (!Number.isFinite(time) || !Number.isFinite(duration) || time <= 0 || duration < 60 || time > duration + 2) return;
+        const player = stateFor(frame);
+        if (!player) return;
+        if (!player.restored.has(frame)) {
+            player.restored.add(frame);
+            const target = player.seconds ?? (player.progress > 0 ? duration * player.progress / 100 : 0);
+            if (target > 0 && player.progress < 95 && target < duration - 10 && Math.abs(target - time) > 8) {
+                player.sample = null;
+                frame.contentWindow?.postMessage({ kind: 'streamhub-frame-resume', seconds: target }, '*');
+                return;
+            }
+        }
+        const ended = data.ended === true && time >= duration - 5;
+        report(frame, Math.min(time, duration), duration, data.playing !== true || ended, ended, data.playing === true,
+            Number.isFinite(data.rate) && data.rate > 0 ? data.rate : 1);
+    });
 
     window.addEventListener('message', event => {
         if (event.origin === 'https://www.viduki.net' &&
@@ -234,6 +296,7 @@
                     new URL(candidate.src).origin === event.origin);
             const section = frame?.closest('[data-playback-session]');
             const data = event.data.data;
+            if (data) followEpisode(frame, section, data);
             if (!section || !data || Number(section.dataset.playbackTmdb) !== data.tmdbId ||
                 section.dataset.playbackType !== data.mediaType ||
                 (data.mediaType === 'tv' && (Number(section.dataset.playbackSeason) !== data.season ||
@@ -269,11 +332,38 @@
             data.playing === true, Number.isFinite(data.rate) && data.rate > 0 ? data.rate : 1);
     });
 
+    // Escritorio: el puente de los marcos avisa del capítulo de la dirección del reproductor (vale para todos los
+    // servidores, también los que no tienen protocolo propio).
+    window.addEventListener('message', event => {
+        const data = event.data;
+        if (data?.kind !== 'streamhub-frame-episode' || !window.streamHubDesktopPopupGuard) return;
+        const frame = [...document.querySelectorAll('iframe[data-player-frame]')]
+            .find(candidate => candidate.contentWindow === event.source);
+        const section = frame?.closest('[data-playback-session]');
+        if (section) followEpisode(frame, section,
+            { mediaType: 'tv', tmdbId: section.dataset.playbackTmdb, season: data.season, episode: data.episode });
+    });
+
     window.streamHubPlaybackProgress = {
+        // Visor nativo de escritorio: capítulo de la dirección de la página del proveedor.
+        followNative(native, data) {
+            const section = native?.closest('[data-playback-session]');
+            if (section) followEpisode(native, section,
+                { mediaType: 'tv', tmdbId: section.dataset.playbackTmdb, season: data.season, episode: data.episode });
+        },
         register(section, callback) {
             players.set(section, { callback });
             const video = section.querySelector('.inline-playback-screen > video');
             if (video) restore(video);
+        },
+        checkpoint(section) {
+            if (!section?.isConnected) return null;
+            const video = section.querySelector('.inline-playback-screen > video');
+            const player = stateFor(video ?? section);
+            const seconds = video ? video.currentTime : player?.seconds;
+            const duration = video ? video.duration : player?.duration;
+            if (!Number.isFinite(seconds) || seconds <= 0 || !Number.isFinite(duration) || duration <= 0) return null;
+            return { seconds, duration, ended: video?.ended ?? player?.finished ?? false, effective: player?.effective ?? 0 };
         },
         syncVidRift,
         reportNative(media, { seconds, duration, paused, ended, rate }) {
@@ -282,6 +372,26 @@
                 (ended && seconds < duration - 5)) return;
             report(media, Math.min(seconds, duration), duration, paused || ended, ended, !paused && !ended,
                 Number.isFinite(rate) && rate > 0 ? rate : 1);
+        },
+        // Escritorio: con el vídeo ya reproduciendo, el visor oculto comprueba los siguientes servidores (uno a uno).
+        verifyServers(callback, request) {
+            if (!window.streamHubDesktopPopupGuard || !window.chrome?.webview || !request?.session) return false;
+            verification.callback = callback;
+            verification.session = request.session;
+            if (!verification.listening) {
+                verification.listening = true;
+                window.chrome.webview.addEventListener('message', ({ data }) => {
+                    if (data?.kind !== 'streamhub-server-verified' || data.session !== verification.session) return;
+                    void verification.callback?.invokeMethodAsync('ReportServerVerifiedAsync', data.session, data.url, data.state)
+                        .catch(() => {});
+                });
+            }
+            window.chrome.webview.postMessage({ kind: 'streamhub-verify-servers', ...request });
+            return true;
+        },
+        missingEmbed(frame) {
+            if (frame?.isConnected && frame.dataset.playerProvider)
+                reportMissing(frame, frame.dataset.playerProvider);
         },
         failEmbed(frame) {
             if (frame?.isConnected && frame.dataset.playerProvider)
