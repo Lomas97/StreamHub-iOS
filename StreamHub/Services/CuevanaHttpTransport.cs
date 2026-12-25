@@ -10,13 +10,85 @@ internal static class CuevanaHttpTransport
 {
     private const string Host = "cuevana3t.pro";
 
-    private static readonly HttpClient SecureDns = new(new SocketsHttpHandler
+    private static readonly HttpClient SecureDnsClient = new(new SocketsHttpHandler
     {
         AllowAutoRedirect = false,
-        UseCookies = false
+        UseCookies = false,
+        // Nunca por el intermediario local del DNS seguro (que a su vez consulta aquí).
+        UseProxy = false
     }) { Timeout = Timeout.InfiniteTimeSpan };
 
-    internal static HttpMessageHandler Create() => CreateFor(NativePageAddresses.CuevanaHost, useSecureDns: true);
+    internal static HttpMessageHandler CreateDirectory() => new SocketsHttpHandler
+    {
+        UseCookies = false, UseProxy = false, AllowAutoRedirect = true, MaxAutomaticRedirections = 3,
+        AutomaticDecompression = DecompressionMethods.All,
+        ConnectCallback = (context, token) => context.DnsEndPoint.Host is "www.dominioshdfull.com" or "dominioshdfull.com"
+            ? ConnectAsync(context.DnsEndPoint.Host, context, true, token)
+            : throw new PublicOriginException("Redirección fuera del directorio HDFull.")
+    };
+
+    internal static HttpMessageHandler Create() => new CatalogueHandler(
+        new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false, UseCookies = false, UseProxy = false,
+            AutomaticDecompression = DecompressionMethods.All,
+            ConnectCallback = (context, token) => ConnectAsync(context.DnsEndPoint.Host, context, true, token)
+        }, NativePageAddresses.CuevanaDomains);
+
+    // One policy for both links and native pages. Only public catalogue GETs can switch origins.
+    internal sealed class CatalogueHandler(HttpMessageHandler inner, CuevanaDomainCache cache) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var start = request.RequestUri!;
+            if (request.Method != HttpMethod.Get || !cache.Accepts(start))
+                throw new HttpRequestException("Origen de Cuevana no autorizado.");
+
+            var initial = cache.Current;
+            try { return await FollowAsync(new UriBuilder(start) { Host = initial }.Uri, ct); }
+            catch (HttpRequestException) when (initial != NativePageAddresses.CuevanaHost && !ct.IsCancellationRequested)
+            {
+                return await FollowAsync(new UriBuilder(start) { Host = NativePageAddresses.CuevanaHost }.Uri, ct);
+            }
+        }
+
+        private async Task<HttpResponseMessage> FollowAsync(Uri uri, CancellationToken ct)
+        {
+            var seen = new HashSet<Uri>();
+            while (seen.Count < 5 && seen.Add(uri))
+            {
+                using var get = new HttpRequestMessage(HttpMethod.Get, uri);
+                var response = await base.SendAsync(get, ct);
+                try
+                {
+                    if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308))
+                    {
+                        if (response.IsSuccessStatusCode && uri.IdnHost != cache.Current)
+                        {
+                            await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, ct);
+                            var html = await response.Content.ReadAsStringAsync(ct);
+                            if (response.Content.Headers.ContentType?.MediaType != "text/html" ||
+                                !html.Contains("Cuevana", StringComparison.OrdinalIgnoreCase) ||
+                                !(html.Contains("movie-item") || html.Contains("data-server") ||
+                                  html.Contains("Resultados para") || html.Contains("/serie/")))
+                                throw new HttpRequestException("El nuevo dominio no devolvió un catálogo reconocible de Cuevana.");
+                            cache.Remember(uri.IdnHost);
+                        }
+                        return response;
+                    }
+                    if (response.Headers.Location is not { } location ||
+                        !Uri.TryCreate(uri, location, out var next) || !CuevanaDomainCache.IsCandidate(next) ||
+                        (next.IdnHost != uri.IdnHost && (next.AbsolutePath.TrimEnd('/') != uri.AbsolutePath.TrimEnd('/') ||
+                            next.Query != uri.Query)))
+                        throw new HttpRequestException("Redirección de Cuevana no permitida.");
+                    uri = next;
+                }
+                catch { response.Dispose(); throw; }
+                response.Dispose();
+            }
+            throw new HttpRequestException("Bucle de redirecciones de Cuevana.");
+        }
+    }
 
     internal static HttpMessageHandler CreateFor(string host, bool useSecureDns = false) => new SocketsHttpHandler
     {
@@ -42,7 +114,9 @@ internal static class CuevanaHttpTransport
         if (!endpoint.Host.Equals(host, StringComparison.OrdinalIgnoreCase) || endpoint.Port != 443)
             throw new PublicOriginException("El destino está fuera del origen autorizado.");
 
-        var addresses = await SystemAddressesAsync(endpoint.Host, useSecureDns, ct);
+        // Con el DNS seguro activo (operadora que corta las IP de Cloudflare), primero las direcciones de xdp.es.
+        var addresses = SecureDns.Active ? await SecureDns.ResolveAsync(endpoint.Host, ct) : [];
+        if (addresses.Length == 0) addresses = await SystemAddressesAsync(endpoint.Host, useSecureDns, ct);
         if (addresses.Length == 0 && useSecureDns)
         {
             try
@@ -74,13 +148,16 @@ internal static class CuevanaHttpTransport
 
     internal static Task<IPAddress[]> ResolveSecureAsync(string host, CancellationToken ct)
     {
-        return host is Host or "koddo.to" or NativePageAddresses.CuevanaHost or "hdfull.today" or "www3.hdfull.one"
+        return host is Host or "koddo.to" or "www.dominioshdfull.com" or "dominioshdfull.com" or "hdfull.today" or "www3.hdfull.one" ||
+            System.Text.RegularExpressions.Regex.IsMatch(host, @"\A(?:cuevana3[a-z]\.pro|(?:www[0-9]*\.)?hdfull\.[a-z]{2,})\z")
             ? ReadPublicDnsFamiliesAsync(type => QuerySecureDnsAsync(host, type, ct), ct)
             : Task.FromResult(Array.Empty<IPAddress>());
     }
 
-    internal static readonly string[] PlayerHosts =
-        ["koddo.to", NativePageAddresses.CuevanaHost, "powvideo.org", "powwideo.org", "streamplay.to", "straemplay.org", "mxdrop.click", "vidmoly.biz"];
+    internal static string[] PlayerHosts =>
+        ["koddo.to", NativePageAddresses.CuevanaDomains.Current, "powvideo.org", "powwideo.org", "streamplay.to", "straemplay.org", "mxdrop.click", "mxdrop.st", "vidmoly.biz", "vidmoly.to", "flystream.net", "vivarium.st",
+         // Bloqueados por el DNS de algunas operadoras (resuelven a ::1): se resuelven con DNS seguro.
+         "mapple.fun", "watch.rivestream.app"];
 
     // Never route a player to an address that cannot authenticate its original HTTPS hostname.
     internal static async Task<IPAddress?> ResolveBrowserAddressAsync(string host, CancellationToken ct, IPAddress? lastGood = null)
@@ -110,7 +187,7 @@ internal static class CuevanaHttpTransport
         return null;
     }
 
-    private static async Task<IPAddress?> FirstTrustedAsync(string host, IEnumerable<IPAddress> addresses, CancellationToken ct)
+    internal static async Task<IPAddress?> FirstTrustedAsync(string host, IEnumerable<IPAddress> addresses, CancellationToken ct)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(2));
@@ -167,7 +244,7 @@ internal static class CuevanaHttpTransport
         return addresses;
     }
 
-    private static async Task<IPAddress[]> QuerySecureDnsAsync(string host, ushort type, CancellationToken ct, int? seconds = null)
+    internal static async Task<IPAddress[]> QuerySecureDnsAsync(string host, ushort type, CancellationToken ct, int? seconds = null)
     {
         // Consulta DNS en formato binario (RFC 8484).
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -185,7 +262,7 @@ internal static class CuevanaHttpTransport
         request.Headers.Accept.ParseAdd("application/dns-message");
         request.Content = new ByteArrayContent(query);
         request.Content.Headers.ContentType = new("application/dns-message");
-        using var response = await SecureDns.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+        using var response = await SecureDnsClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentType?.MediaType != "application/dns-message")
             throw new InvalidDataException("El DNS seguro devolvió un tipo de contenido inesperado.");

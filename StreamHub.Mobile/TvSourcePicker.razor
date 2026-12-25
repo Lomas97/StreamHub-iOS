@@ -1,0 +1,50 @@
+@* Solo en StreamHub TV: idioma a la izquierda y servidores a la derecha. Se abre ya en el idioma del perfil con el foco
+   en el primer servidor: un OK basta. Los que piden «No soy un robot» van al final de cada idioma y lo indican. *@
+<div class="tv-picker" role="dialog" aria-modal="true" aria-label="Idioma y servidor">
+    <header>
+        <h2>Idioma y servidor</h2>
+        @if (Issue is { Length: > 0 }) { <p class="tv-picker-issue" role="status">@Issue</p> }
+        @if (CheckSummary is { Length: > 0 }) { <p class="tv-picker-check" role="status">@CheckSummary</p> }
+    </header>
+    <div class="tv-picker-body">
+        <nav class="tv-picker-languages" aria-label="Idioma">
+            @foreach (var group in Groups)
+            {
+                <button type="button" class="tv-picker-language" aria-pressed="@(group.Code == Shown?.Code ? "true" : "false")"
+                        @onclick="() => selected = group.Code" @onfocus="() => selected = group.Code">
+                    <strong>@group.Label</strong><small>@group.Choices.Count @(group.Choices.Count == 1 ? "servidor" : "servidores")</small>
+                </button>
+            }
+        </nav>
+        <div class="tv-picker-servers" role="list">
+            @if (Shown is { } shown)
+            {
+                @foreach (var (choice, position) in shown.Choices.Select((c, i) => (c, i)))
+                {
+                    <button type="button" role="listitem" class="tv-picker-server @(choice.Failing ? "is-failing" : "")"
+                            aria-current="@(choice.Index == Current ? "true" : null)"
+                            autofocus="@(position == 0)" @onclick="() => OnPick.InvokeAsync(choice.Index)">
+                        <span class="tv-picker-rank">@(position + 1)</span>
+                        <span class="tv-picker-name"><strong>@choice.Name</strong>
+                            @if (choice.Note.Length > 0) { <small>@choice.Note</small> }</span>
+                        @if (choice.AsksVerification) { <span class="tv-badge">Pide verificación</span> }
+                        @if (choice.Index == Current) { <span class="tv-badge tv-badge-on">Actual</span> }
+                    </button>
+                }
+            }
+        </div>
+    </div>
+    <footer><button type="button" class="tv-secondary" @onclick="OnClose">Cerrar</button></footer>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<TvSourceGroup> Groups { get; set; } = [];
+    [Parameter] public int Current { get; set; } = -1;
+    [Parameter] public string? Issue { get; set; }
+    [Parameter] public string? CheckSummary { get; set; }
+    [Parameter] public EventCallback<int> OnPick { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string? selected;
+    private TvSourceGroup? Shown => Groups.FirstOrDefault(group => group.Code == selected) ?? Groups.FirstOrDefault();
+}
