@@ -26,6 +26,26 @@
         sessions.delete(video);
     }
 
+    function trackLanguage(track) {
+        return String(track?.lang || track?.language || track?.name || '').trim().toLowerCase();
+    }
+
+    function isLanguage(track, kind) {
+        const value = trackLanguage(track);
+        if (!value) return false;
+        if (kind === 'es') {
+            return /^(es|spa)([-_ ]|$)/.test(value) || /\b(spanish|español|espanol|castellano|latino)\b/.test(value);
+        }
+        return /^(en|eng)([-_ ]|$)/.test(value) || /\b(english|inglés|ingles)\b/.test(value);
+    }
+
+    function pickKoddoAudio(engine, video, state) {
+        if (state.audioManual || video.dataset.playerProvider !== 'koddo' || !engine.audioTracks?.length) return;
+        let target = engine.audioTracks.findIndex(track => isLanguage(track, 'es'));
+        if (target < 0) target = engine.audioTracks.findIndex(track => isLanguage(track, 'en'));
+        if (target >= 0 && target !== engine.audioTrack) engine.audioTrack = target;
+    }
+
     async function attach(video, url, report, ready) {
         stop(video);
         const state = { events: new AbortController() };
@@ -66,8 +86,23 @@
                     tracks: engine.audioTracks.map(track => ({ label: track.name, language: track.lang }))
                 }
             }));
-            engine.on(Hls.Events.AUDIO_TRACKS_UPDATED, reportAudio);
+            const reportSubtitles = () => video.dispatchEvent(new CustomEvent('streamhub:hls-subtitles', {
+                bubbles: true,
+                detail: {
+                    selected: engine.subtitleTrack,
+                    active: !!engine.subtitleDisplay,
+                    tracks: (engine.subtitleTracks ?? []).map(track => ({
+                        label: track.name || track.lang || 'Subtítulos', language: track.lang
+                    }))
+                }
+            }));
+            engine.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
+                reportAudio();
+                pickKoddoAudio(engine, video, state);
+            });
             engine.on(Hls.Events.AUDIO_TRACK_SWITCHED, reportAudio);
+            engine.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, reportSubtitles);
+            engine.on(Hls.Events.SUBTITLE_TRACK_SWITCH ?? 'hlsSubtitleTrackSwitch', reportSubtitles);
             engine.on(Hls.Events.MANIFEST_PARSED, () => {
                 if (report) report('Manifiesto HLS reconocido. Pulsa Play.');
                 video.dispatchEvent(new CustomEvent('streamhub:hls-levels', {
@@ -76,6 +111,8 @@
                         index, height: level.height, bitrate: level.bitrate
                     }))
                 }));
+                pickKoddoAudio(engine, video, state);
+                reportSubtitles();
             });
             engine.on(Hls.Events.ERROR, (_, data) => {
                 if (!data.fatal) return;
@@ -106,10 +143,27 @@
     });
 
     document.addEventListener('streamhub:hls-select-audio', event => {
+        const session = sessions.get(event.target);
+        const engine = session?.engine;
+        const index = event.detail;
+        if (session) session.audioManual = true;
+        if (engine && Number.isInteger(index) && index >= 0 && index < engine.audioTracks.length) {
+            engine.audioTrack = index;
+            event.target.dataset.audioManual = 'true';
+        } else if (Number.isInteger(index) && index >= 0) {
+            Array.from(event.target.audioTracks ?? []).forEach((track, position) => {
+                track.enabled = position === index;
+            });
+        }
+    });
+
+    document.addEventListener('streamhub:hls-select-subtitle', event => {
         const engine = sessions.get(event.target)?.engine;
         const index = event.detail;
-        if (engine && Number.isInteger(index) && index >= 0 && index < engine.audioTracks.length)
-            engine.audioTrack = index;
+        if (engine && Number.isInteger(index) && index >= -1 && index < (engine.subtitleTracks?.length ?? 0)) {
+            engine.subtitleTrack = index;
+            engine.subtitleDisplay = index >= 0;
+        }
     });
 
     function autoAttach(video) {

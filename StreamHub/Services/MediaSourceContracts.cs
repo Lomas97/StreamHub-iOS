@@ -3,9 +3,10 @@ namespace StreamHub.Services;
 public sealed record SourceQuery(string Title, string? OriginalTitle, string? Year, string MediaType, string Language,
     string? OriginalLanguage = null, int? TmdbId = null, string? ImdbId = null,
     string? SpanishTitle = null, string? EnglishTitle = null, string? CatalogLanguage = null,
-    string? PosterPath = null, string? BackdropPath = null)
+    string? PosterPath = null, string? BackdropPath = null, bool IsAnime = false, string? LatinTitle = null)
 {
-    internal string[] SearchTitles() => new[] { SpanishTitle ?? Title, OriginalTitle, EnglishTitle, Title }
+    // Castellano, original, inglés y latino (TMDb es-MX): cada web pone sus fichas con uno de ellos.
+    internal string[] SearchTitles() => new[] { SpanishTitle ?? Title, OriginalTitle, EnglishTitle, LatinTitle, Title }
         .OfType<string>().Select(title => title.Trim()).Where(title => title.Length != 0)
         .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 }
@@ -16,7 +17,7 @@ public enum PlaybackMode { Direct, Embed, Unavailable, DesktopPage }
 public sealed record PlaybackSource(Uri? Url, PlaybackMode Mode, string? Provider,
     string? Audio, string? Subtitles, string? Quality, bool Sandbox = true, string? Error = null,
     string? LanguageCode = null, bool FromCuevana = false, string? SourceId = null, bool HasDocumentedEmbed = false,
-    StreamType? Format = null);
+    StreamType? Format = null, string? Referer = null);
 public sealed record SourcePlayback(Uri? Page, IReadOnlyList<PlaybackSource> Options,
     string? Diagnostic = null, string? DiagnosticReport = null);
 

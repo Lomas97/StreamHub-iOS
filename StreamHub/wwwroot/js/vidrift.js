@@ -172,6 +172,16 @@
         }, 10000);
     }, true);
 
+    // La página del servidor puede gastar la pulsación antes de avisar, y el navegador rechaza la pantalla completa
+    // (había que pulsar varias veces): en el escritorio se le pide a StreamHub, que entra igual que con el mando.
+    async function enterFullscreen(screen) {
+        try { await screen.requestFullscreen(); }
+        catch (error) {
+            if (!window.chrome?.webview) throw error;
+            window.chrome.webview.postMessage({ kind: 'streamhub-player-fullscreen' });
+        }
+    }
+
     window.addEventListener('message', event => {
         if (event.origin !== origin || !event.data || typeof event.data !== 'object') return;
 
@@ -187,8 +197,13 @@
         const state = preferencesFor(frame);
         if (data.type === 'vidrift:fullscreen') {
             const screen = frame.parentElement;
-            if (data.on === true && document.fullscreenElement !== screen)
-                screen.requestFullscreen?.().catch(() => { status.textContent = 'No se pudo abrir la pantalla completa.'; });
+            if (screen.classList.contains('player-viewport')) {
+                // Ya estaba en grande por el ⛶ de StreamHub (sin pantalla completa real): el botón de dentro sale.
+                screen.classList.remove('player-viewport');
+                send(frame, { type: 'vidrift:fullscreen-state', on: false });
+            }
+            else if (data.on === true && document.fullscreenElement !== screen)
+                enterFullscreen(screen).catch(() => { status.textContent = 'No se pudo abrir la pantalla completa.'; });
             else if (data.on === false && document.fullscreenElement === screen)
                 document.exitFullscreen().catch(() => {});
         }
