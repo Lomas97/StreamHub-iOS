@@ -21,7 +21,18 @@ internal abstract class DocumentedEmbedSource(string id, string name, bool hasDo
         return Task.FromResult(matches);
     }
 
-    public Task<SourcePlayback> GetPlaybackAsync(SourceMatch match, SourceEpisode? episode, CancellationToken ct)
+    public async Task<SourcePlayback> GetPlaybackAsync(SourceMatch match, SourceEpisode? episode, CancellationToken ct)
+    {
+        var playback = Playback(match, episode, ct);
+        // Si el servidor dice que le falta el vídeo (los que publican esa consulta), sigue en el selector como «No disponible».
+        if (playback.Options.Count > 0 && match.Locator?.Split('/') is [var kind, var number] &&
+            int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var tmdbId) &&
+            await EmbedAvailability.MissingAsync(Id, kind, tmdbId, episode, ct))
+            return playback with { Options = [.. playback.Options.Select(option => option with { Error = EmbedAvailability.Unavailable })] };
+        return playback;
+    }
+
+    private SourcePlayback Playback(SourceMatch match, SourceEpisode? episode, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var parts = match.Locator?.Split('/');
@@ -30,23 +41,16 @@ internal abstract class DocumentedEmbedSource(string id, string name, bool hasDo
             parts[0] == "movie" && episode is not null ||
             parts[0] == "tv" && episode is not { Season: >= 0, Number: > 0 } ||
             !Supports(parts[0]))
-            return Task.FromResult(new SourcePlayback(null, []));
+            return new SourcePlayback(null, []);
 
         var local = EmbedUrl(id, episode);
         var url = remote?.EmbedBaseFor(Id) is { } endpoint
             ? new Uri(endpoint, local.PathAndQuery.TrimStart('/')) : local;
-        return Task.FromResult(new SourcePlayback(mode == PlaybackMode.DesktopPage ? url : null,
-            [new(url, mode, Name, null, null, null, SourceId: Id, HasDocumentedEmbed: hasDocumentedEmbed)]));
+        return new SourcePlayback(mode == PlaybackMode.DesktopPage ? url : null,
+            [new(url, mode, Name, null, null, null, SourceId: Id, HasDocumentedEmbed: hasDocumentedEmbed)]);
     }
 
     protected abstract Uri EmbedUrl(int id, SourceEpisode? episode);
-}
-
-internal sealed class RiveSource(RemoteConfiguration? remote = null)
-    : DocumentedEmbedSource("rive", "Rive", enabledByDefault: false, remote: remote)
-{
-    protected override Uri EmbedUrl(int id, SourceEpisode? episode) =>
-        DocumentedPlayerRoutes.Rive.Address(id, episode?.Season, episode?.Number);
 }
 
 internal sealed class ChillflixSource(RemoteConfiguration? remote = null)
@@ -73,7 +77,7 @@ internal sealed class DirectoryEmbedSource(DirectoryEmbedDefinition definition, 
     internal static bool HasUnknownAudio(string? id) =>
         id == "vidlink" || id == Viduki.Id || id == FrameXTv.Id || All.Any(provider => provider.Id == id);
 
-    internal static bool HasPlaybackEvidence(string? id) => id is "vidzee" or "cinextream";
+    internal static bool HasPlaybackEvidence(string? id) => id is "vidzee" or "cinextream" or "vidgold" or "vidly" or "helium";
 
     protected override Uri EmbedUrl(int id, SourceEpisode? episode) =>
         definition.Address(id, episode?.Season, episode?.Number);
@@ -81,7 +85,7 @@ internal sealed class DirectoryEmbedSource(DirectoryEmbedDefinition definition, 
 
 internal sealed class WatchPageSource(DirectoryEmbedDefinition definition)
     : DocumentedEmbedSource(definition.Id, definition.Name, hasDocumentedEmbed: false,
-        enabledByDefault: definition.Id == "flystream", mode: PlaybackMode.DesktopPage)
+        enabledByDefault: definition.Id is "flystream" or "cinejoy", mode: PlaybackMode.DesktopPage)
 {
     protected override Uri EmbedUrl(int id, SourceEpisode? episode) =>
         definition.Address(id, episode?.Season, episode?.Number);

@@ -5,6 +5,30 @@ namespace StreamHub.Services;
 
 internal static class CuevanaPageMetadata
 {
+    // Cuevana puede mostrar el nombre de Latinoamérica incluso buscando por el título original.
+    internal static async Task<string[]> SearchTitlesAsync(SourceQuery query, ITmdbClient? tmdb, CancellationToken ct)
+    {
+        var titles = query.SearchTitles();
+        if (tmdb is null || query.TmdbId is not > 0 || query.CatalogLanguage == "es-MX") return titles;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            var detail = await tmdb.GetDetailAsync(query.MediaType, query.TmdbId.Value, "es-MX", timeout.Token);
+            var latin = detail?.DisplayTitle?.Trim();
+            if (!string.IsNullOrEmpty(latin) && !titles.Contains(latin, StringComparer.OrdinalIgnoreCase))
+                return [.. titles, latin];
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested &&
+            ex is TmdbException or HttpRequestException or OperationCanceledException)
+        {
+            // Si falla la traducción opcional se conservan todos los nombres del catálogo.
+            System.Diagnostics.Trace.TraceWarning("Cuevana: no se pudo consultar es-MX ({0}).", ex.GetType().Name);
+        }
+        return titles;
+    }
+
     private static readonly Regex MovieTitle = new(
         @"^Película\s+(?<title>.+?)\s+Gratis Online\s+\((?<year>\d{4})\)$", RegexOptions.IgnoreCase);
 

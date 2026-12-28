@@ -5,7 +5,7 @@ namespace StreamHub.Services;
 public interface IHDFullClient
 {
     Task<HDFullAccountStatus?> GetAccountAsync(CancellationToken ct = default);
-    Task SignInAsync(string username, string password, CancellationToken ct = default);
+    Task SignInAsync(string username, string password, CancellationToken ct = default, string? loginHost = null);
     Task SignOutAsync(CancellationToken ct = default);
 
     Task<IReadOnlyList<HDFullMatch>> SearchAsync(

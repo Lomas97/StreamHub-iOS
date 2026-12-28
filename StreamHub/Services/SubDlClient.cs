@@ -51,6 +51,9 @@ public sealed class SubDlClient(IHttpClientFactory clients, IConfiguration confi
         }
     }
 
+    internal static bool IsGarbled(IReadOnlyList<SubtitleCue> cues) =>
+        cues.Sum(cue => cue.Text.Count(c => c == '\uFFFD')) * 50 > cues.Sum(cue => cue.Text.Length);
+
     public async Task<IReadOnlyList<SubtitleCue>> FindAsync(SourceQuery query, SourceEpisode? episode, CancellationToken ct,
         string language = "es")
     {
@@ -116,7 +119,8 @@ public sealed class SubDlClient(IHttpClientFactory clients, IConfiguration confi
             {
                 continue;
             }
-            if (cues.Count > 0)
+            // Archivos subidos ya rotos («��� ��»): se prueba el siguiente.
+            if (cues.Count > 0 && !IsGarbled(cues))
             {
                 cache?.Set(cacheKey, cues, TimeSpan.FromMinutes(30));
                 return cues;
