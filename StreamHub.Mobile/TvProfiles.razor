@@ -1,0 +1,91 @@
+@* Solo en StreamHub TV: «¿Quién está viendo?» al abrir la app y desde el avatar, con «Añadir perfil». *@
+<div class="tv-profiles" role="dialog" aria-modal="true" aria-label="¿Quién está viendo?">
+    @if (!creating)
+    {
+        <h1>¿Quién está viendo?</h1>
+        <div class="tv-profile-row">
+            @foreach (var profile in Profiles)
+            {
+                <button type="button" class="tv-profile" aria-current="@(profile.Id == Current ? "true" : null)"
+                        autofocus="@(profile.Id == Current)" @onclick="() => OnSelect.InvokeAsync(profile.Id)">
+                    <span class="tv-profile-avatar" style="background:@ColorOf(profile.AvatarKey)">
+                        @if (profile.Avatar is { Length: > 0 } photo) { <img src="@photo" alt="" /> }
+                        else { @Initial(profile.Name) }
+                    </span>
+                    <strong>@profile.Name</strong>
+                    <small>@LanguageLabel(profile.PreferredPlaybackLanguage)</small>
+                </button>
+            }
+            @if (Profiles.Count < 8)
+            {
+                <button type="button" class="tv-profile tv-profile-new" @onclick="StartCreating">
+                    <span class="tv-profile-avatar">+</span>
+                    <strong>Añadir perfil</strong>
+                    <small>Nuevo en esta tele</small>
+                </button>
+            }
+        </div>
+    }
+    else
+    {
+        <h1>Nuevo perfil</h1>
+        <div class="tv-profile-form">
+            <label>Nombre
+                <input class="tv-input" maxlength="40" @bind="name" @bind:event="oninput" placeholder="Nombre del perfil" autofocus />
+            </label>
+            <fieldset>
+                <legend>Idioma de reproducción</legend>
+                <div class="tv-choice-row">
+                    @foreach (var (code, label) in Languages)
+                    {
+                        <button type="button" class="tv-choice" aria-pressed="@(language == code ? "true" : "false")" @onclick="() => language = code">@label</button>
+                    }
+                </div>
+            </fieldset>
+            <fieldset>
+                <legend>Color</legend>
+                <div class="tv-choice-row">
+                    @foreach (var color in Colors)
+                    {
+                        <button type="button" class="tv-swatch" style="background:@color" aria-label="Color @color"
+                                aria-pressed="@(this.color == color ? "true" : "false")" @onclick="() => this.color = color"></button>
+                    }
+                </div>
+            </fieldset>
+            <div class="tv-choice-row">
+                <button type="button" class="tv-primary" @onclick="CreateAsync">Crear perfil</button>
+                <button type="button" class="tv-secondary" @onclick="() => creating = false">Cancelar</button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<LocalProfile> Profiles { get; set; } = [];
+    [Parameter] public int Current { get; set; }
+    [Parameter] public EventCallback<int> OnSelect { get; set; }
+    [Parameter] public EventCallback<TvNewProfile> OnCreate { get; set; }
+
+    private static readonly (string Code, string Label)[] Languages = [("es-ES", "Castellano"), ("en-US", "VOSE"), ("es-MX", "Latino")];
+    private static readonly string[] Colors = ["#e50914", "#1f80e0", "#2ea043", "#a371f7", "#f0883e", "#14b8a6"];
+    private bool creating;
+    private string name = "", language = "es-ES", color = Colors[0];
+
+    private void StartCreating()
+    {
+        creating = true;
+        name = "";
+        language = "es-ES";
+        color = Colors[Profiles.Count % Colors.Length];
+    }
+
+    private async Task CreateAsync()
+    {
+        creating = false;
+        await OnCreate.InvokeAsync(new TvNewProfile(name, language, color));
+    }
+
+    private static string Initial(string name) => string.IsNullOrWhiteSpace(name) ? "?" : name.Trim()[..1].ToUpperInvariant();
+    private static string ColorOf(string? key) => key is { Length: 7 } && key[0] == '#' ? key : Colors[Math.Abs((key ?? "").GetHashCode()) % Colors.Length];
+    private static string LanguageLabel(string? code) => code switch { "en-US" => "VOSE", "es-MX" => "Latino", _ => "Castellano" };
+}

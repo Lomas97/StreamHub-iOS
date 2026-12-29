@@ -9,6 +9,9 @@ public record TmdbPage<T>(
     [property: JsonPropertyName("total_results")] int TotalResults)
 {
     public static TmdbPage<T> Empty { get; } = new(1, [], 0, 0);
+
+    /// <summary>Título que StreamHub ha buscado en lugar de lo escrito («Mostrando resultados de …»).</summary>
+    [JsonIgnore] public string? Correction { get; init; }
 }
 
 public class MediaSummary
@@ -25,10 +28,16 @@ public class MediaSummary
     [JsonPropertyName("release_date")] public string? ReleaseDate { get; set; }
     [JsonPropertyName("first_air_date")] public string? FirstAirDate { get; set; }
     [JsonPropertyName("vote_average")] public double VoteAverage { get; set; }
+    [JsonPropertyName("popularity")] public double Popularity { get; set; }
     [JsonPropertyName("genre_ids")] public List<int>? GenreIds { get; set; }
 
     [JsonPropertyName("original_title")] public string? OriginalTitle { get; set; }
     [JsonPropertyName("original_name")] public string? OriginalName { get; set; }
+
+    /// <summary>Ficha vacía de TMDb (sin cartel, fondo, nota ni sinopsis); en búsquedas suele ser una copia de otro título.</summary>
+    public static bool IsEmptyEntry(MediaSummary item) =>
+        string.IsNullOrWhiteSpace(item.PosterPath) && string.IsNullOrWhiteSpace(item.BackdropPath) &&
+        item.VoteAverage <= 0 && string.IsNullOrWhiteSpace(item.Overview);
     [JsonPropertyName("original_language")] public string? OriginalLanguage { get; set; }
 
     public string DisplayTitle => Title ?? Name ?? string.Empty;
@@ -131,6 +140,7 @@ public class WatchProvider
     [JsonPropertyName("provider_id")] public int ProviderId { get; set; }
     [JsonPropertyName("provider_name")] public string ProviderName { get; set; } = string.Empty;
     [JsonPropertyName("logo_path")] public string? LogoPath { get; set; }
+    [JsonPropertyName("display_priority")] public int? DisplayPriority { get; set; }
 }
 
 public class RegionProviders
