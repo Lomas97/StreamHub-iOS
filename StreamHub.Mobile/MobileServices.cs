@@ -22,11 +22,20 @@ public interface IProviderPlayer
     void SelectionFeedback() { }
 }
 
-public sealed record ProviderPlayback(double ResumeSeconds, Func<double, double, bool, Task> Progress);
+public sealed record ProviderPlayback(double ResumeSeconds, Func<double, double, bool, Task> Progress,
+    Func<string, Task>? Rejected = null, string? Title = null, bool HasEpisodes = false,
+    Func<string, Task>? OpenPanel = null, IReadOnlyList<string>? Sources = null, int CurrentSource = -1,
+    Func<int, Task>? SwitchSource = null, Func<Task>? AutoNext = null,
+    Func<double, double, ViewerShortcut?>? Shortcut = null);
+
+/// <summary>Botón del visor nativo según el momento del vídeo: «Saltar intro» (salta a SeekTo) o «Siguiente
+/// episodio» (cierra el visor y ejecuta Run).</summary>
+public sealed record ViewerShortcut(string Label, double? SeekTo = null, Func<Task>? Run = null);
 
 public static class MobileServices
 {
     internal const string TmdbKey = "Tmdb:ApiToken";
+    internal const string TmdbOwnToken = "Tmdb:UseOwnToken";
     internal const string SubDlKey = "SubDL:ApiKey";
     internal const string OpenKey = "OpenSubtitles:ApiKey";
     internal const string OpenToken = "OpenSubtitles:Token";
@@ -52,6 +61,9 @@ public static class MobileServices
         }
         services.AddSingleton<IConfiguration>(configuration);
         services.AddSingleton(openDownload);
+        // DNS seguro por dispositivo (operadoras que cortan HDFull): elección guardada aquí y detección en segundo plano.
+        SecureDns.SettingsPath = Path.Combine(dataDirectory, "dns-seguro.txt");
+        SecureDns.Start();
         services.AddSingleton(new LocalState(dataDirectory));
         services.AddSingleton(sp => new RemoteConfiguration(configuration, dataDirectory, edition, platform, installedVersion,
             long.TryParse(buildString, out var build) ? build : 0,
@@ -70,21 +82,36 @@ public static class MobileServices
             .ConfigurePrimaryHttpMessageHandler(() => CuevanaHttpTransport.CreateFor("koddo.to", useSecureDns: true))
             .RemoveAllLoggers();
         services.AddTransient<IMediaSourceProvider>(sp => sp.GetRequiredService<KoddoSource>());
-        services.AddSingleton(Options.Create(new HDFullOptions()));
-        services.AddHttpClient("HDFullDomains", c => c.Timeout = TimeSpan.FromSeconds(12)).RemoveAllLoggers();
+        services.AddSingleton<Microsoft.Extensions.Options.IOptions<HDFullOptions>>(sp =>
+        {
+            var options = new HDFullOptions();
+            options.LoadDefaultAccount(Path.Combine(AppContext.BaseDirectory, "streamhub-hdfull-default.json"));
+            return Options.Create(options);
+        });
+        services.AddHttpClient("HDFullDomains", c => c.Timeout = TimeSpan.FromSeconds(12))
+            .ConfigurePrimaryHttpMessageHandler(CuevanaHttpTransport.CreateDirectory).RemoveAllLoggers();
         services.AddSingleton<IHDFullDomainProvider, HDFullDomainProvider>();
         services.AddSingleton<PhoneProfile>();
         services.AddSingleton<PhoneHDFullStore>();
         services.AddSingleton<IHDFullClient, HDFullClient>();
         services.AddTransient<IMediaSourceProvider, HDFullMediaSource>();
         services.AddTransient<IMediaSourceProvider, VidRiftSource>();
-        services.AddTransient<IMediaSourceProvider, RiveSource>();
         services.AddTransient<IMediaSourceProvider, ChillflixSource>();
         services.AddTransient<IMediaSourceProvider, VivariumPageSource>();
+        services.AddTransient<IMediaSourceProvider, SoloLatinoPageSource>();
+        services.AddHttpClient<LaMovieSource>(client => client.Timeout = TimeSpan.FromSeconds(10))
+            .ConfigurePrimaryHttpMessageHandler(() => CuevanaHttpTransport.CreateFor(LaMovieSource.ApiHost))
+            .RemoveAllLoggers();
+        services.AddTransient<IMediaSourceProvider>(sp => sp.GetRequiredService<LaMovieSource>());
+        services.AddHttpClient<JkAnimePageSource>(client => client.Timeout = TimeSpan.FromSeconds(7))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddTransient<IMediaSourceProvider>(sp => sp.GetRequiredService<JkAnimePageSource>());
         foreach (var definition in DocumentedPlayerRoutes.WatchPages)
             services.AddTransient<IMediaSourceProvider>(_ => new WatchPageSource(definition));
+        services.AddSingleton<CuevanaServerOptions>();
+        services.AddSingleton(new ServerHealth(Path.Combine(dataDirectory, "server-health.json")));
         services.AddHttpClient<CuevanaPageSource>(client => client.Timeout = TimeSpan.FromSeconds(8))
-            .ConfigurePrimaryHttpMessageHandler(() => CuevanaHttpTransport.CreateFor(NativePageAddresses.CuevanaHost, useSecureDns: true))
+            .ConfigurePrimaryHttpMessageHandler(CuevanaHttpTransport.Create)
             .RemoveAllLoggers();
         services.AddTransient<IMediaSourceProvider>(sp => sp.GetRequiredService<CuevanaPageSource>());
         services.AddTransient<IMediaSourceProvider>(sp => new VidLinkEmbedSource(remote: sp.GetRequiredService<RemoteConfiguration>()));
@@ -114,7 +141,7 @@ public static class MobileServices
     }
 }
 
-internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers, RemoteConfiguration remote, ITmdbClient tmdb, LocalState state, PhoneHDFullStore accounts)
+internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers, RemoteConfiguration remote, ITmdbClient tmdb, LocalState state, PhoneHDFullStore accounts, Microsoft.Extensions.Options.IOptions<HDFullOptions> hdfullOptions)
 {
     public IEnumerable<IMediaSourceProvider> Optional => providers.Where(provider => !provider.EnabledByDefault);
 
@@ -140,7 +167,8 @@ internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers,
             {
                 try
                 {
-                    if (item.Id == "hdfull" && (await accounts.ReadAsync(state.Profile.Id, ct))?.ProtectedCookies is null)
+                    if (item.Id == "hdfull" && !hdfullOptions.Value.HasDefaultAccount &&
+                        (await accounts.ReadAsync(state.Profile.Id, ct))?.ProtectedCookies is null)
                         return (Sources: Array.Empty<PlaybackSource>(), Failure: (string?)null);
                     var sourceQuery = item.SearchesByTitle ? await localizedQuery : query;
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -166,7 +194,18 @@ internal sealed class MobileSources(IEnumerable<IMediaSourceProvider> providers,
                     return (Sources: Array.Empty<PlaybackSource>(), Failure: (string?)null);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception ex) when (ex is StreamHub.Models.HDFullException or HttpRequestException or CuevanaRequestException or OperationCanceledException or System.Text.Json.JsonException or IOException)
+                catch (StreamHub.Models.HDFullException ex)
+                {
+                    var explanation = ex.Failure switch
+                    {
+                        StreamHub.Models.HDFullFailure.Http or StreamHub.Models.HDFullFailure.Cloudflare => ex.Message,
+                        StreamHub.Models.HDFullFailure.SessionExpired or StreamHub.Models.HDFullFailure.Session =>
+                            "Sesión caducada. Vuelve a vincular la cuenta en Ajustes.",
+                        _ => $"No se pudo obtener la ficha ({ex.Failure})."
+                    };
+                    return (Sources: Array.Empty<PlaybackSource>(), Failure: "HDFull · " + explanation);
+                }
+                catch (Exception ex) when (ex is HttpRequestException or CuevanaRequestException or OperationCanceledException or System.Text.Json.JsonException or IOException)
                 {
                     return (Sources: Array.Empty<PlaybackSource>(), Failure: item.Name);
                 }

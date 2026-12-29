@@ -1,7 +1,5 @@
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
 using StreamHub.Models;
@@ -12,6 +10,7 @@ namespace StreamHub.Mobile;
 public sealed partial class Main
 {
     private string search = "", searchFilter = "", returnView = "home", libraryFilter = "list";
+    private string libraryType = "movie";
     private string? sheet, heroLogo, detailLogo;
     private bool expanded, homeLoading, searching, showMoreHistory;
     private int heroIndex;
@@ -44,13 +43,24 @@ public sealed partial class Main
         "documentaries" => "home",
         "search" => "search",
         "space" or "settings" or "list" or "history" or "calendar" => "space",
+        "sagas" => "sagas",
         _ => "home"
     };
     private string ProfileInitial => State.Profile.Name.Trim().FirstOrDefault().ToString().ToUpperInvariant();
     private string SearchTitle => searchFilter switch { "movie" => "Películas", "tv" => "Series", "person" => "Personas", _ => "Todo" };
     private static readonly (string Id, string Label)[] SearchKinds = [("", "Todo"), ("movie", "Películas"), ("tv", "Series"), ("person", "Personas")];
+    private static readonly (string Id, string Label)[] LibraryTypes = [("movie", "Películas"), ("tv", "Series")];
     private static readonly (string Id, string Label)[] LibraryKinds =
-        [("list", "Pendientes"), ("seen", "Vistos"), ("favorites", "Favoritos"), ("collections", "Colecciones")];
+        [("list", "Por ver"), ("seen", "Vistas"), ("favorites", "Favoritos"), ("collections", "Colecciones")];
+    private LocalTitle[] VisibleLibraryItems => libraryFilter is "list" or "seen"
+        ? [.. LibraryItems.Where(item => item.Type == libraryType)] : LibraryItems;
+    private string PlaybackPreferenceLabel => PlaybackLanguage.IsPreference(State.Profile.PreferredPlaybackLanguage)
+        ? HDFullPlaybackSelection.Label(State.Profile.PreferredPlaybackLanguage) : "Automático";
+
+    private Task SelectDetailSeasonAsync(ChangeEventArgs args) =>
+        int.TryParse(args.Value?.ToString(), out var number) &&
+        detail?.Seasons?.Any(entry => entry.SeasonNumber == number) == true && number != season
+            ? ChangeSeasonAsync(number) : Task.CompletedTask;
     private HashSet<int> finishedSeries = [];
     private HashSet<int> finishedMovies => State.Recent
         .Where(item => item.Title.Type == "movie" && item.Percent >= 100).Select(item => item.Title.Id).ToHashSet();
@@ -85,9 +95,26 @@ public sealed partial class Main
             "movie" or "tv" => ExploreAsync(target),
             "search" => OpenSearchAsync(),
             "space" => OpenLibraryAsync("space"),
+            "sagas" => OpenSagasAsync(),
             _ => HomeAsync()
         };
     }
+
+    private bool HideSeen => State.Data.HideSeenProfiles.Contains(State.Profile.Id);
+    private LocalTitle[] VisibleHome(IEnumerable<LocalTitle> titles) =>
+        titles.Where(item => !HideSeen || !IsCardSeen(item)).ToArray();
+    private async Task ToggleHomeSeenAsync()
+    {
+        var id = State.Profile.Id;
+        await State.ChangeAsync(data =>
+        {
+            if (!data.HideSeenProfiles.Add(id)) data.HideSeenProfiles.Remove(id);
+        });
+        if (HideSeen) await LoadFinishedSeriesAsync(State.Profile, CancellationToken.None);
+    }
+
+    private LocalTitle[] sagaFilms = [];
+    private void ShowSaga(List<MediaSummary> films) => sagaFilms = Cards(films, "movie");
 
     private bool IsCardSeen(LocalTitle title) => title.Type == "tv" ? finishedSeries.Contains(title.Id) : title.Type == "movie" && Seen(title);
     private static string ShortDate(string? value) => DateOnly.TryParse(value, out var date)
@@ -120,16 +147,111 @@ public sealed partial class Main
         if (item.Type == "movie" && detail?.Id == item.Id) await PlayAsync();
     }
 
+    private string? previewTitle, previewKey, sourceIssue, hdfullIssue;
+    private CancellationTokenSource? previewWork;
+    private string sourceGroup = "";
+    private readonly Dictionary<Uri, string> rejected = [];
+    private static readonly (string Code,string Label)[] Groups =
+        [("es-ES","Castellano"), ("en-US","VOSE"), ("es-MX","Latino"), ("server","En servidor")];
+
+    private static string GroupFor(PlaybackSource item) => MobilePlaybackOrder.Group(item);
+
+    private static string LanguageLabel(PlaybackSource item) =>
+        Groups.First(group => group.Code == GroupFor(item)).Label;
+    private void OpenEpisodeSheet() => sheet = "episodes";
+
+    private async Task PlayEpisodeFromPanelAsync(int number)
+    {
+        CloseSheet();
+        await ChangeEpisode(number);
+    }
+
+    private Task OpenNativePanelAsync(string currentSession, string panel) => InvokeAsync(() =>
+    {
+        if (session != currentSession) return;
+        if (panel == "episodes" && detailType == "tv") OpenEpisodeSheet();
+        if (panel == "sources") OpenSourceSheet();
+        StateHasChanged();
+    });
+
+    private void OpenSourceSheet()
+    {
+        sourceGroup = source is null ? "" : GroupFor(source);
+        sheet = "sources";
+        StartServerCheck();
+    }
+
+    private Task PlaybackIssueAsync(string current, Uri url, string message) => InvokeAsync(() =>
+    {
+        if (session != current || source?.Url != url) return;
+        if (source is { } failed) Health.Failure(failed);
+        rejected[url] = message;
+        sourceIssue = message;
+        OpenSourceSheet();
+        if (options.Count(o => GroupFor(o) == sourceGroup) == 1) sourceGroup = "";
+        StateHasChanged();
+    });
+
+    private void ClosePreview()
+    {
+        previewWork?.Cancel();
+        previewWork = null;
+        previewTitle = previewKey = null;
+    }
+
+    [JSInvokable]
+    public async Task PreviewAsync(string kind, int id, string name)
+    {
+        if (kind is not ("movie" or "tv") || id <= 0 || sheet is not null || source is not null) return;
+        ClosePreview();
+        using var request = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        previewWork = request;
+        previewTitle = name;
+        StateHasChanged();
+        try
+        {
+            foreach (var lang in new[] { State.Profile.Language, "en-US" }.Distinct())
+            {
+                var clips = await Catalog.GetVideosAsync(kind, id, lang, request.Token);
+                if (previewWork != request) return;
+                var clip = clips.Where(c => c.Site == "YouTube" && c.Type is "Trailer" or "Teaser" &&
+                    c.Key is { Length: 11 } && c.Key.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-'))
+                    .OrderByDescending(c => c.Type == "Trailer").FirstOrDefault();
+                if (clip is null) continue;
+                previewKey = clip.Key;
+                break;
+            }
+        }
+        catch (Exception ex) when (ex is TmdbException or HttpRequestException or JsonException or OperationCanceledException) { }
+        finally
+        {
+            if (previewWork == request)
+            {
+                previewWork = null;
+                StateHasChanged();
+            }
+        }
+    }
+
+    private async Task FullPreviewAsync()
+    {
+        if (previewKey is not { } key) return;
+        ClosePreview();
+        try { await ProviderPlayer.OpenAsync(new Uri($"https://www.youtube.com/watch?v={key}"), "Tráiler"); }
+        catch (InvalidOperationException) { notice = "No se pudo abrir el tráiler."; }
+    }
+
     private static string SourceName(PlaybackSource option) => option.SourceId switch
     {
         "hdfull" => "HDFull TV · " + (option.Url?.IdnHost switch
         {
-            "hqq.tv" => "Waaw", "streamtape.com" => "Streamtape", "vidmoly.biz" => "Vidmoly",
+            "hqq.tv" => "Waaw", "streamtape.com" => "Streamtape", "vidmoly.biz" or "vidmoly.to" => "Vidmoly",
             "powvideo.org" or "powwideo.org" => "Powvideo", "streamplay.to" => "Streamplay",
             _ => option.Provider ?? option.Url?.IdnHost
         }),
         NativePageAddresses.VivariumId => "Vivarium",
-        NativePageAddresses.CuevanaId => "Cuevana (página)",
+        NativePageAddresses.CuevanaId => option.Provider is { } server && server.StartsWith("Cuevana · ", StringComparison.Ordinal)
+            ? server : "Cuevana (página)",
         _ => option.Provider ?? option.Url?.IdnHost ?? "Fuente directa"
     };
 
@@ -190,8 +312,9 @@ public sealed partial class Main
             return;
         }
         var ct = Start();
+        sagaFilms = [];
         homeLoading = trending.Length == 0;
-        var library = LoadFinishedSeriesAsync(State.Profile, ct, onlyWatchlist: true);
+        var library = LoadFinishedSeriesAsync(State.Profile, ct, onlyWatchlist: !HideSeen);
         try
         {
             var home = await LoadHomeDataAsync(ct);
@@ -204,7 +327,7 @@ public sealed partial class Main
             homeLoading = false;
             if (trending.Length + movies.Length + shows.Length == 0) notice = "No se pudo cargar el catálogo.";
             await InvokeAsync(StateHasChanged);
-            await Task.WhenAll(UpdateHeroAsync(ct), LoadCalendarAsync(ct), UpdateHomeDocumentariesAsync(ct), library);
+            await Task.WhenAll(UpdateHeroAsync(ct), LoadCalendarAsync(ct), UpdateHomeDocumentariesAsync(ct), library, ResolvePendingNamesAsync(State.Profile, ct));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
@@ -235,18 +358,32 @@ public sealed partial class Main
         await UpdateHeroAsync(operation?.Token ?? CancellationToken.None);
     }
 
+    private string? calendarDate;
     private async Task LoadCalendarAsync(CancellationToken ct)
     {
         var language = State.Profile.Language;
         var profile = State.Profile.Id;
-        var titles = State.FollowedSeries().Take(20).ToArray();
-        var details = await Task.WhenAll(titles.Select(async id =>
-            await OptionalAsync(() => Catalog.GetDetailAsync("tv", id, language, ct))));
-        if (ct.IsCancellationRequested || State.Profile.Id != profile) return;
-        upcoming = [.. details.Where(item => item?.NextEpisodeToAir is { } ep &&
-            DateOnly.TryParse(ep.AirDate, out var date) && date >= DateOnly.FromDateTime(DateTime.Today))
-            .OrderBy(item => item!.NextEpisodeToAir!.AirDate, StringComparer.Ordinal)
-            .Select(item => (LocalTitle.From(item!, "tv"), item!.NextEpisodeToAir!))];
+        var entries = new List<(LocalTitle Title, EpisodeSummary Episode)>();
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var followed = State.FollowedSeries().Distinct().ToArray();
+        foreach (var group in followed.Chunk(5))
+        {
+            var results = await Task.WhenAll(group.Select(async id =>
+            {
+                var detail = await OptionalAsync(() => Catalog.GetDetailAsync("tv", id, language, ct));
+                if (detail?.NextEpisodeToAir is not { } next) return Array.Empty<(LocalTitle, EpisodeSummary)>();
+                var season = await OptionalAsync(() => Catalog.GetSeasonAsync(id, next.SeasonNumber, language, ct));
+                var title = LocalTitle.From(detail, "tv");
+                return new[] { next }.Concat(season?.Episodes ?? [])
+                    .DistinctBy(ep => (ep.SeasonNumber, ep.EpisodeNumber))
+                    .Where(ep => DateOnly.TryParse(ep.AirDate, out var date) && date >= today)
+                    .Select(ep => (title, ep)).ToArray();
+            }));
+            if (ct.IsCancellationRequested || State.Profile.Id != profile) return;
+            entries.AddRange(results.SelectMany(x => x));
+        }
+        upcoming = entries.OrderBy(item => item.Episode.AirDate, StringComparer.Ordinal).ToArray();
+        calendarDate = null;
         await InvokeAsync(StateHasChanged);
     }
 
@@ -431,6 +568,19 @@ public sealed partial class Main
     private async Task NextEpisodeAsync()
     {
         if (detail is null || detailType != "tv") return;
+        var previousSession = session;
+        if (source is not null && completedPlayback != previousSession)
+        {
+            try
+            {
+                var point = await JS.InvokeAsync<PlaybackCheckpoint?>("streamHubPlaybackProgress.checkpoint", player);
+                if (point is not null && point.Duration > 0)
+                    await SavePlaybackProgressAsync(previousSession, point.Seconds * 100 / point.Duration,
+                        point.Ended, point.Seconds, point.Duration, point.Effective);
+            }
+            catch (JSException) { }
+        }
+        if (session != previousSession) return;
         var title = LocalTitle.From(detail, "tv");
         var next = episodes.FirstOrDefault(item => item.EpisodeNumber > episode && IsAired(item) &&
             !Seen(title, season, item.EpisodeNumber));
@@ -509,27 +659,6 @@ public sealed partial class Main
         catch (InvalidOperationException) { notice = "No se pudo abrir el tráiler."; }
     }
 
-    private async Task OpenVivariumAsync()
-    {
-        if (detail is not { } item) return;
-        var currentSeason = season;
-        var currentEpisode = episode;
-        var type = detailType;
-        var targetEpisode = currentEpisode > 0 ? currentEpisode : type == "tv" ? NextPending(LocalTitle.From(item, type)) : 0;
-        if (type == "tv" && targetEpisode <= 0) return;
-        var english = await OptionalAsync(() => Catalog.GetDetailAsync(type, item.Id, "en-US"));
-        if (view != "detail" || detail != item || currentSeason != season || currentEpisode != episode) return;
-        var slug = item.Id == 214582 && type == "tv" ? "the-devils-plan" :
-            VivariumSlug(english?.DisplayTitle ?? item.OriginalName ?? item.OriginalTitle ?? item.DisplayTitle);
-        if (slug.Length == 0) slug = VivariumSlug(item.DisplayTitle);
-        if (slug.Length == 0) { notice = "No se pudo construir la ficha de Vivarium para este título."; return; }
-        var address = type == "tv"
-            ? FormattableString.Invariant($"https://vivarium.st/s/{slug}-{item.Id}?w=1&s={currentSeason}&e={targetEpisode}")
-            : $"https://vivarium.st/m/{slug}-{item.Id}?w=1";
-        try { await ProviderPlayer.OpenAsync(new Uri(address), "Vivarium"); }
-        catch (InvalidOperationException) { notice = "No se pudo abrir Vivarium."; }
-    }
-
     private async Task LoadIntroAsync(SourceQuery query, string playbackSession, CancellationToken ct)
     {
         if (State.Data.Experience.GetValueOrDefault(State.Profile.Id)?.SkipSegments == false) return;
@@ -537,15 +666,11 @@ public sealed partial class Main
         {
             var segments = await IntroDb.FindAsync(query.ImdbId, query.MediaType, playingEpisode, ct);
             if (ct.IsCancellationRequested || session != playbackSession) return;
-            IntroSegment = segments.FirstOrDefault(item => item.Kind == "intro");
+            skipSegments = segments;
             await InvokeAsync(StateHasChanged);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException) { }
     }
-
-    private static string VivariumSlug(string name) => Regex.Replace(string.Concat(name.Normalize(NormalizationForm.FormD)
-        .Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)).ToLowerInvariant()
-        .Replace("’", "").Replace("'", ""), "[^a-z0-9]+", "-").Trim('-');
 
     private string? Certification(MediaDetail item) => detailType == "tv"
         ? item.ContentRatings?.Results.FirstOrDefault(entry => entry.Region == State.Profile.Region)?.Rating
