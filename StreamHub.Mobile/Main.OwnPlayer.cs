@@ -223,6 +223,7 @@ public sealed partial class Main
     [JSInvokable]
     public Task OwnPlayerFailedAsync(string url, string reason) => InvokeAsync(async () =>
     {
+        Console.WriteLine("[StreamHub] mi reproductor falló: " + reason);
         if (source is not { Mode: PlaybackMode.Direct, Url: { } playing } || playing.AbsoluteUri != url) return;
         await OnDirectError();
         StateHasChanged();

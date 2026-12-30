@@ -639,6 +639,7 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         if (capturedMedia is { } previous && capturedHls == hls && Uri.TryCreate(previous, UriKind.Absolute, out var old) && old.Host == address.Host) return;
         capturedMedia = address.AbsoluteUri;
         capturedHls = hls;
+        Console.WriteLine("[StreamHub] visor: vídeo de la página " + (hls ? "HLS " : "MP4 ") + address.IdnHost + address.AbsolutePath);
         capturedReferer = Uri.TryCreate(page, UriKind.Absolute, out var referer) && referer.Scheme is "https" or "http" ? referer.AbsoluteUri : url;
         capturedAgent = agent.Length is > 0 and < 512 ? agent : null;
     }
@@ -651,6 +652,7 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
             capturedMedia is not { } media || !Uri.TryCreate(media, UriKind.Absolute, out var source) ||
             browser?.Configuration.WebsiteDataStore.HttpCookieStore is not { } store || MediaRelay.Local is not { } relay) return;
         ownHanded = true;
+        Console.WriteLine($"[StreamHub] visor: pasa a mi reproductor en {seconds:0}/{duration:0} s");
         var at = playback.ResumeSeconds > seconds + 8 && playback.ResumeSeconds < duration - 30 ? playback.ResumeSeconds : seconds;
         var referer = capturedReferer;
         var agent = capturedAgent;
@@ -677,19 +679,17 @@ internal sealed class ProviderView(Uri url, string title, ProviderPlayback? play
         });
     }
 
+    // El visor se cierra antes de dar el vídeo a mi reproductor: si este falla enseguida, la app vuelve a abrir la página
+    // del servidor y iOS no deja presentar otra vista mientras esta sigue en pantalla («No se pudo abrir la vista del proveedor»).
     private async Task HandAsync(Func<OwnPlayerVideo, Task> own, OwnPlayerVideo video)
     {
-        await Task.Delay(400);
-        try { await own(video); }
-        catch (InvalidOperationException)
-        {
-            // Mi reproductor no lo aceptó: vuelve la página del servidor.
-            ownHanded = false;
-            LoadProvider();
-            return;
-        }
+        await Task.Delay(300);
         dismissing = true;
-        (PresentingViewController ?? this).DismissViewController(true, null);
+        var closed = new TaskCompletionSource();
+        (PresentingViewController ?? this).DismissViewController(true, () => closed.TrySetResult());
+        await Task.WhenAny(closed.Task, Task.Delay(3000));
+        try { await own(video); }
+        catch (Exception ex) { Console.WriteLine("[StreamHub] visor: mi reproductor no lo aceptó: " + ex.Message); }
     }
 
     private async Task DismissAfterSampleAsync(Action? completion = null)

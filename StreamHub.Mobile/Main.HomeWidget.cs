@@ -38,7 +38,7 @@ public sealed partial class Main
         {
             await OpenAsync(title, season, episode);
             // StreamHub TV: lo que se lanza desde el móvil empieza a reproducirse solo (como en el PC).
-            if (Tv && parts[^1] == "play" && detail is not null) await PlayAsync();
+            if ((Tv || HomeLaunch.AutoPlay) && parts[^1] == "play" && detail is not null) await PlayAsync();
         }
         catch (InvalidOperationException) { }
     }

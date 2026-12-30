@@ -1,0 +1,63 @@
+name: StreamHub iOS simulador
+
+on:
+  push:
+    branches: [prueba/simulador]
+
+permissions:
+  contents: read
+
+jobs:
+  simulador:
+    runs-on: macos-15-intel
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.100'
+
+      - name: Xcode y carga de trabajo iOS
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.0.1.app/Contents/Developer
+          echo '{"sdk":{"version":"10.0.100","rollForward":"disable"}}' > global.json
+          dotnet workload install maui-ios --version 10.0.100
+
+      - name: Compilar para el simulador
+        run: |
+          dotnet build StreamHub.iOS/StreamHub.iOS.csproj -c Debug -f net10.0-ios -r iossimulator-x64 -p:FriendsEdition=true
+          ls -d StreamHub.iOS/bin/Debug/net10.0-ios/iossimulator-x64/StreamHub.app
+
+      - name: Abrir y reproducir en el simulador
+        env:
+          TMDB_PRUEBA: ${{ secrets.TMDB_PRUEBA }}
+          PRUEBA: ${{ vars.STREAMHUB_PRUEBA || 'movie:438631:play' }}
+        run: |
+          set -u
+          app="$PWD/StreamHub.iOS/bin/Debug/net10.0-ios/iossimulator-x64/StreamHub.app"
+          out="$RUNNER_TEMP/prueba"; mkdir -p "$out"
+          # El token de TMDb compartido (el mismo que lleva el IPA) va al paquete, nunca al repositorio ni al registro.
+          if [ -n "$TMDB_PRUEBA" ]; then printf "%s" "$TMDB_PRUEBA" > "$app/streamhub-tmdb-default.json"; else echo "Sin token de TMDb"; fi
+          codesign -d --entitlements :- "$app" > "$RUNNER_TEMP/ent.plist" 2>/dev/null || true
+          if [ -s "$RUNNER_TEMP/ent.plist" ]; then codesign -f -s - --entitlements "$RUNNER_TEMP/ent.plist" "$app"; else codesign -f -s - "$app"; fi
+          udid=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in sorted(d.items(),reverse=True) if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          echo "Simulador $udid"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" "$app"
+          SIMCTL_CHILD_STREAMHUB_PRUEBA="$PRUEBA" xcrun simctl launch --console-pty "$udid" app.streamhub.mobile > "$out/consola.txt" 2>&1 &
+          for i in $(seq -w 1 36); do sleep 10; xcrun simctl io "$udid" screenshot "$out/captura-$i.png" >/dev/null 2>&1 || true; done
+          xcrun simctl spawn "$udid" log show --last 8m --style compact --predicate 'process == "StreamHub"' > "$out/registro.txt" 2>&1 || true
+          grep -c . "$out/consola.txt" || true
+          grep '\[StreamHub\]' "$out/consola.txt" | tail -40 || true
+
+      - name: Subir capturas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: prueba-simulador
+          path: ${{ runner.temp }}/prueba
+          retention-days: 1

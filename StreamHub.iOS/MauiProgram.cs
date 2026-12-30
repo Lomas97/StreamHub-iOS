@@ -44,6 +44,14 @@ internal static class MauiProgram
         builder.Services.AddSingleton<IPairingScanner, PairingScanner>();
         builder.Services.AddSingleton<IProfilePhotoPicker, ProfilePhotoPicker>();
         builder.Services.AddSingleton<IHomeWidget, IosHomeShortcuts>();
+        // Prueba en el simulador (GitHub, xcrun simctl launch con SIMCTL_CHILD_STREAMHUB_PRUEBA=movie:ID:play): abre ese título,
+        // empieza a reproducir y escribe en la consola lo que hace el visor y el intermediario. Fuera del simulador no existe.
+        if (NSProcessInfo.ProcessInfo.Environment["STREAMHUB_PRUEBA"]?.ToString() is { Length: > 0 } test)
+        {
+            HomeLaunch.AutoPlay = true;
+            HomeLaunch.Request(test);
+            MediaRelay.Log = message => Console.WriteLine("[StreamHub] intermediario: " + message);
+        }
         builder.ConfigureLifecycleEvents(events => events.AddiOS(ios => ios.PerformActionForShortcutItem(
             (application, shortcutItem, completionHandler) => completionHandler(IosHomeShortcuts.Open(shortcutItem)))));
         return builder.Build();
