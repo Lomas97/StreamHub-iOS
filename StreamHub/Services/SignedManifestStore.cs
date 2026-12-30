@@ -35,7 +35,7 @@ internal static class RemoteServiceEndpoints
     {
         var domain = id switch
         {
-            "rive" => "rivestream.app", "chillflix" => "chillflix.pw", "vidlink" => "vidlink.pro",
+            "chillflix" => "chillflix.pw", "vidlink" => "vidlink.pro",
             "vidfast" => "vidfast.vc", "vidcore-org" => "vidcore.org", "vidnest" => "vidnest.fun",
             "vidsrc-sh" => "vidsrc.sh", "mapple" => "mapple.fun", "cinextream" => "cinextream.cc",
             "stellar" => "stellar.rip", "vidzee" => "vidzee.wtf", "vidbolt" => "vidbolt.xyz",
