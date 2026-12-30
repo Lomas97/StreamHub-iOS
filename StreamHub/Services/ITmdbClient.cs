@@ -17,6 +17,8 @@ public interface ITmdbClient
     Task<SeasonDetail?> GetSeasonAsync(int tvId, int season, string language, CancellationToken ct = default);
     Task<RegionProviders?> GetWatchProvidersAsync(string mediaType, int id, string region, CancellationToken ct = default);
     Task<TmdbPage<MediaSummary>> SearchMultiAsync(string query, string language, int page = 1, CancellationToken ct = default);
+    Task<IReadOnlyList<MediaSummary>> SuggestTitlesAsync(string query, string language, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<MediaSummary>>([]);
     Task<IReadOnlyList<Video>> GetVideosAsync(string mediaType, int id, string language, CancellationToken ct = default);
     Task<TmdbPage<MediaSummary>> GetListAsync(string path, string query = "", CancellationToken ct = default);
     Task<PersonDetail?> GetPersonAsync(int id, string language, CancellationToken ct = default) =>
@@ -25,5 +27,10 @@ public interface ITmdbClient
         Task.FromResult<CollectionSummary?>(null);
     Task<string?> GetTitleLogoAsync(string mediaType, int id, string language, CancellationToken ct = default) =>
         Task.FromResult<string?>(null);
+    Task<IReadOnlyList<string>> GetAlternativeTitlesAsync(string mediaType, int id, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<string>>([]);
+    /// <summary>Fondos del título (rutas de TMDb), para episodios sin fotograma.</summary>
+    Task<IReadOnlyList<string>> GetBackdropPathsAsync(string mediaType, int id, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<string>>([]);
     Task<string> GetImageUrlAsync(string? path, string size = "w500", CancellationToken ct = default);
 }
