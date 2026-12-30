@@ -13,6 +13,7 @@
             {
                 var item = Items[index];
                 <button type="button" @key="(item.Type, item.Id)" class="m-poster @(item.Type == "person" ? "m-poster-person" : "")"
+                        data-preview-type="@item.Type" data-preview-id="@item.Id"
                         @onclick="() => Selected.InvokeAsync(item)">
                     @if (Ranked) { <strong class="m-rank" aria-hidden="true">@(index + 1)</strong> }
                     <span class="m-poster-art">
