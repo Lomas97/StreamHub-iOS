@@ -64,7 +64,7 @@ public sealed class OpenSubtitlesClient(IHttpClientFactory clients, IConfigurati
         }
         var absolute = QueryHelpers.AddQueryString(policy?.Endpoint ?? RemoteServiceEndpoints.OpenSubtitlesSearch, parameters);
         using var timeout = Limit(policy, ct);
-        var result = await CallAsync(HttpMethod.Get, new Uri(absolute), null, null, timeout?.Token ?? ct);
+        var result = await CallAsync(HttpMethod.Get, new Uri(absolute), null, null, timeout?.Token ?? ct, "buscar");
         if (!result.TryGetProperty("data", out var rows) || rows.ValueKind != JsonValueKind.Array)
             throw new InvalidDataException("OpenSubtitles devolvió una lista inesperada.");
 
@@ -99,11 +99,16 @@ public sealed class OpenSubtitlesClient(IHttpClientFactory clients, IConfigurati
         var key = (nameof(OpenSubtitlesClient), subtitle.FileId);
         if (cache.TryGetValue<IReadOnlyList<SubtitleCue>>(key, out var saved) && saved is not null)
             return saved;
+        if (SubtitleDiskCache.Read("opensubtitles|" + subtitle.FileId) is { } stored)
+        {
+            cache.Set(key, stored, TimeSpan.FromMinutes(30));
+            return stored;
+        }
         using var timeout = Limit(policy, ct);
         var requestToken = timeout?.Token ?? ct;
         var token = await TokenAsync(requestToken);
         var reply = await CallAsync(HttpMethod.Post, new Uri($"https://{ApiHost}/api/v1/download"),
-            new { file_id = subtitle.FileId }, token, requestToken);
+            new { file_id = subtitle.FileId }, token, requestToken, "pedir la descarga");
         if (!Uri.TryCreate(Text(reply, "link"), UriKind.Absolute, out var url) || !IsDownload(url))
             throw new OpenSubtitleFileException("OpenSubtitles no devolvió un enlace de descarga autorizado para esa versión.");
 
@@ -120,6 +125,7 @@ public sealed class OpenSubtitlesClient(IHttpClientFactory clients, IConfigurati
         if (cues.Count == 0)
             throw new OpenSubtitleFileException("El archivo descargado de OpenSubtitles no contiene subtítulos utilizables.");
         cache.Set(key, cues, TimeSpan.FromMinutes(30));
+        SubtitleDiskCache.Write("opensubtitles|" + subtitle.FileId, cues);
         return cues;
     }
 
@@ -139,7 +145,7 @@ public sealed class OpenSubtitlesClient(IHttpClientFactory clients, IConfigurati
             if (cache.TryGetValue<string>("OpenSubtitles:Session", out var cached) && cached is not null)
                 return cached;
             var result = await CallAsync(HttpMethod.Post, new Uri($"https://{ApiHost}/api/v1/login"),
-                new { username, password }, null, ct);
+                new { username, password }, null, ct, "iniciar sesión");
             var token = Text(result, "token");
             if (token.Length == 0)
                 throw new InvalidDataException("OpenSubtitles no devolvió una sesión válida.");
@@ -152,7 +158,7 @@ public sealed class OpenSubtitlesClient(IHttpClientFactory clients, IConfigurati
         }
     }
 
-    private async Task<JsonElement> CallAsync(HttpMethod method, Uri url, object? body, string? token, CancellationToken ct)
+    private async Task<JsonElement> CallAsync(HttpMethod method, Uri url, object? body, string? token, CancellationToken ct, string operation = "consultar la API")
     {
         using var client = clients.CreateClient(ApiHost);
         for (var hop = 0; hop < 3; hop++)
@@ -173,9 +179,19 @@ public sealed class OpenSubtitlesClient(IHttpClientFactory clients, IConfigurati
                 url = destination;
                 continue;
             }
+            // Fallos pasajeros de su API (503) o el límite de 1 inicio de sesión por segundo: se repite una vez.
+            if (hop == 0 && (response.StatusCode is HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway ||
+                response.StatusCode == HttpStatusCode.TooManyRequests && url.AbsolutePath.EndsWith("/login", StringComparison.Ordinal)))
+            {
+                await Task.Delay(1500, ct);
+                continue;
+            }
             if (token is not null && response.StatusCode == HttpStatusCode.Unauthorized)
                 cache.Remove("OpenSubtitles:Session");
-            CheckStatus(response.StatusCode, "consultar la API");
+            // Sin descargas que le queden hoy (20 al día con cuenta gratuita), OpenSubtitles responde 406 o 503 al pedirla.
+            if (operation == "pedir la descarga" && response.StatusCode is HttpStatusCode.NotAcceptable or HttpStatusCode.ServiceUnavailable)
+                throw new InvalidDataException("OpenSubtitles tiene subtítulos, pero hoy ya se han usado sus 20 descargas (se renuevan a la 1:00).");
+            CheckStatus(response.StatusCode, operation);
             await response.Content.LoadIntoBufferAsync(MaxSize, ct);
             using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
             return json.RootElement.Clone();
