@@ -62,6 +62,12 @@ public sealed class SubDlClient(IHttpClientFactory clients, IConfiguration confi
         var cacheKey = (nameof(SubDlClient), searchEndpoint, query.MediaType, query.TmdbId, episode, language);
         if (cache is not null && cache.TryGetValue<IReadOnlyList<SubtitleCue>>(cacheKey, out var stored) && stored is not null)
             return stored;
+        var diskKey = $"subdl|{query.MediaType}|{query.TmdbId}|{episode?.Season}|{episode?.Number}|{language}";
+        if (SubtitleDiskCache.Read(diskKey) is { } saved)
+        {
+            cache?.Set(cacheKey, saved, TimeSpan.FromMinutes(30));
+            return saved;
+        }
 
         var apiKey = configuration["SubDL:ApiKey"]!.Trim();
         var parameters = new Dictionary<string, string?>
@@ -103,6 +109,8 @@ public sealed class SubDlClient(IHttpClientFactory clients, IConfiguration confi
             if (!file.IsSuccessStatusCode)
             {
                 downloadFailure = (int)file.StatusCode;
+                // Límite diario de descargas: los demás archivos darían lo mismo (y cada intento cuenta).
+                if (file.StatusCode == System.Net.HttpStatusCode.TooManyRequests) break;
                 continue;
             }
             await file.Content.LoadIntoBufferAsync(MaxFile, requestToken);
@@ -119,9 +127,12 @@ public sealed class SubDlClient(IHttpClientFactory clients, IConfiguration confi
             if (cues.Count > 0)
             {
                 cache?.Set(cacheKey, cues, TimeSpan.FromMinutes(30));
+                SubtitleDiskCache.Write(diskKey, cues);
                 return cues;
             }
         }
+        if (downloadFailure == 429)
+            throw new InvalidDataException("SubDL tiene subtítulos, pero hoy ya se han usado sus 50 descargas gratis (se renuevan a la 1:00).");
         if (downloadFailure is { } status)
             throw new InvalidDataException($"SubDL encontró archivos, pero la descarga devolvió HTTP {status}.");
         if (files.Length > 0)
