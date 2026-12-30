@@ -49,6 +49,8 @@ internal static class MauiProgram
         if (NSProcessInfo.ProcessInfo.Environment["STREAMHUB_PRUEBA"]?.ToString() is { Length: > 0 } test)
         {
             HomeLaunch.AutoPlay = true;
+            var log = new StreamWriter(Path.Combine(FileSystem.AppDataDirectory, "prueba.log"), true) { AutoFlush = true };
+            Console.SetOut(log);
             HomeLaunch.Request(test);
             MediaRelay.Log = message => Console.WriteLine("[StreamHub] intermediario: " + message);
         }

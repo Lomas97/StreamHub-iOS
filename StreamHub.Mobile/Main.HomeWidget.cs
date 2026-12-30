@@ -25,8 +25,8 @@ public sealed partial class Main
     private async Task HomeWidgetAfterRenderAsync()
     {
         HookHomeLaunch();
-        if (importRequired || !State.Exists) return;
-        PublishHomeWidget();
+        if (importRequired || (!State.Exists && !HomeLaunch.AutoPlay)) return;
+        if (State.Exists) PublishHomeWidget();
         if (HomeLaunch.Take() is not { } key) return;
         var parts = key.Split(':');
         if (parts.Length < 2 || parts[0] is not ("movie" or "tv") || !int.TryParse(parts[1], out var id)) return;
