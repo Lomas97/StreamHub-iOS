@@ -12,6 +12,23 @@
 </head>
 <body>
     <div id="app">Abriendo StreamHub…</div>
+    <script>
+        // Si la app no llega a arrancar, enseña el último error en pantalla en vez de quedarse en «Abriendo StreamHub…».
+        (function () {
+            var errors = [];
+            function add(text) { errors.push(String(text).slice(0, 400)); if (errors.length > 6) errors.shift(); }
+            window.addEventListener('error', function (e) { add((e.message || 'error') + (e.filename ? ' @ ' + e.filename.split('/').pop() + ':' + e.lineno : '')); });
+            window.addEventListener('unhandledrejection', function (e) { add('promesa: ' + (e.reason && (e.reason.message || e.reason))); });
+            var original = console.error;
+            console.error = function () { add(Array.prototype.join.call(arguments, ' ')); if (original) original.apply(console, arguments); };
+            setTimeout(function () {
+                var app = document.getElementById('app');
+                if (!app || app.children.length > 0 || app.textContent.indexOf('Abriendo StreamHub') !== 0) return;
+                app.style.cssText = 'padding:24px;font:14px -apple-system,sans-serif;white-space:pre-wrap;color:#fff';
+                app.textContent = 'StreamHub no arrancó.\n\n' + (errors.length ? errors.join('\n\n') : 'Sin errores de página (Blazor no llegó a iniciarse).');
+            }, 12000);
+        })();
+    </script>
     <script src="_content/StreamHub.Mobile/js/playback-progress.js"></script>
     <script src="_content/StreamHub.Mobile/js/vidrift.js"></script>
     <script src="_content/StreamHub.Mobile/js/hls-player.js"></script>
