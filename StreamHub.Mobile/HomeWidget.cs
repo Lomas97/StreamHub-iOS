@@ -16,6 +16,7 @@ public static class HomeLaunch
     public static event Action? Requested;
     /// <summary>Prueba en el simulador: lo que se abre con «:play» empieza a reproducirse solo también en el móvil.</summary>
     public static bool AutoPlay { get; set; }
+    public static string? Server { get; set; }
 
     public static void Request(string? key)
     {

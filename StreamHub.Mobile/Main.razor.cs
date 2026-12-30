@@ -610,6 +610,12 @@ public sealed partial class Main
             ct.ThrowIfCancellationRequested();
             hdfullIssue = result.Failures.FirstOrDefault(f => f.StartsWith("HDFull", StringComparison.OrdinalIgnoreCase));
             options = TvOrder([.. Health.Order(MobilePlaybackOrder.Sort(result.Sources, preferredAudio, preferredProvider, saved?.ProviderId))]);
+            if (HomeLaunch.Server is { Length: > 0 } wanted)
+            {
+                // Prueba en el simulador: primero el servidor pedido.
+                options = [.. options.OrderBy(option => SourceName(option).Contains(wanted, StringComparison.OrdinalIgnoreCase) ? 0 : 1)];
+                Console.WriteLine("[StreamHub] servidores: " + string.Join(", ", options.Select(SourceName)));
+            }
             if (options.Length > 0)
             {
                 Select(0);

@@ -48,7 +48,7 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl install "$udid" "$app"
-          SIMCTL_CHILD_STREAMHUB_PRUEBA="$PRUEBA" xcrun simctl launch --console-pty "$udid" app.streamhub.mobile > "$out/consola.txt" 2>&1 &
+          SIMCTL_CHILD_STREAMHUB_PRUEBA_SERVIDOR="${{ vars.STREAMHUB_PRUEBA_SERVIDOR || '7Movies' }}" SIMCTL_CHILD_STREAMHUB_PRUEBA="$PRUEBA" xcrun simctl launch --console-pty "$udid" app.streamhub.mobile > "$out/consola.txt" 2>&1 &
           for i in $(seq -w 1 48); do sleep 10; xcrun simctl io "$udid" screenshot "$out/captura-$i.png" >/dev/null 2>&1 || true; done
           xcrun simctl spawn "$udid" log show --last 8m --style compact --predicate 'process == "StreamHub"' > "$out/registro.txt" 2>&1 || true
           data=$(xcrun simctl get_app_container "$udid" app.streamhub.mobile data)
