@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Components.WebView.Maui;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific;
+using Microsoft.Maui.LifecycleEvents;
 using StreamHub.Mobile;
 using StreamHub.Services;
 using Foundation;
@@ -29,10 +30,33 @@ internal static class MauiProgram
             edition, "ios", Microsoft.Maui.ApplicationModel.AppInfo.Current.Version,
             Microsoft.Maui.ApplicationModel.AppInfo.Current.BuildString, typeof(MauiProgram).Assembly,
             uri => Microsoft.Maui.ApplicationModel.Launcher.Default.TryOpenAsync(uri));
+        TmdbDefaultToken.UseFile(Path.Combine(NSBundle.MainBundle.BundlePath, TmdbDefaultToken.FileName));
+        var hdfullAccount = Path.Combine(NSBundle.MainBundle.BundlePath, "streamhub-hdfull-default.json");
+        if (File.Exists(hdfullAccount))
+        {
+            var options = new HDFullOptions();
+            options.LoadDefaultAccount(hdfullAccount);
+            builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(options));
+        }
         builder.Services.AddSingleton<IDeviceSecrets, KeychainSecrets>();
         builder.Services.AddSingleton<IProviderPlayer, ProviderPlayer>();
+        builder.Services.AddSingleton<IAudioDecoder, AudioDecoder>();
         builder.Services.AddSingleton<IPairingScanner, PairingScanner>();
         builder.Services.AddSingleton<IProfilePhotoPicker, ProfilePhotoPicker>();
+        builder.Services.AddSingleton<IHomeWidget, IosHomeShortcuts>();
+        // Prueba en el simulador (GitHub, xcrun simctl launch con SIMCTL_CHILD_STREAMHUB_PRUEBA=movie:ID:play): abre ese título,
+        // empieza a reproducir y escribe en la consola lo que hace el visor y el intermediario. Fuera del simulador no existe.
+        if (NSProcessInfo.ProcessInfo.Environment["STREAMHUB_PRUEBA"]?.ToString() is { Length: > 0 } test)
+        {
+            HomeLaunch.AutoPlay = true;
+            HomeLaunch.Server = NSProcessInfo.ProcessInfo.Environment["STREAMHUB_PRUEBA_SERVIDOR"]?.ToString();
+            var log = new StreamWriter(Path.Combine(FileSystem.AppDataDirectory, "prueba.log"), true) { AutoFlush = true };
+            Console.SetOut(log);
+            HomeLaunch.Request(test);
+            MediaRelay.Log = message => Console.WriteLine("[StreamHub] intermediario: " + message);
+        }
+        builder.ConfigureLifecycleEvents(events => events.AddiOS(ios => ios.PerformActionForShortcutItem(
+            (application, shortcutItem, completionHandler) => completionHandler(IosHomeShortcuts.Open(shortcutItem)))));
         return builder.Build();
     }
 }
@@ -66,6 +90,7 @@ internal sealed class App(RemoteConfiguration remote) : Microsoft.Maui.Controls.
         {
             // MAUI installs its delegate after the initialized callback.
             var webView = args.WebView;
+            if (OperatingSystem.IsIOSVersionAtLeast(16, 4)) webView.Inspectable = true;
             browser.Dispatcher.Dispatch(() =>
             {
                 if (webView.NavigationDelegate is not WKNavigationDelegate original) return;

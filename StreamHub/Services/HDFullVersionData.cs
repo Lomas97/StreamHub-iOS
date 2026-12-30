@@ -146,7 +146,7 @@ internal sealed class HDFullVersionData
                     failure = "La versión tiene un código, pero falta la plantilla de inserción de su proveedor.";
             }
 
-            var url = HDFullPlaybackParser.Resolve(page, value);
+            var url = NativePageAddresses.ReachableHDFullPlayer(HDFullPlaybackParser.Resolve(page, value));
             if (url is not null && HDFullPlaybackParser.IsAllowedEmbed(url, allowed))
                 yield return new(HDFullVersionKind.Embed, url, url.Host, row.Language, row.Subtitles, row.Quality);
             else
