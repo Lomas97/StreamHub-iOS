@@ -68,14 +68,22 @@ public sealed class EmbedDiagnostics(IHttpClientFactory clients, ILogger<EmbedDi
                 url.IdnHost, status, redirect, html, challenge, framePolicy, frameOptions, setsCookies);
 
             var blocked = false;
-            if (IsStreamtape(url) && html && !challenge)
+            var body = "";
+            if (html)
             {
                 using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
-                var prefix = new char[16384];
-                var length = await reader.ReadBlockAsync(prefix.AsMemory(), ct);
-                blocked = prefix.AsSpan(0, length).Contains("Client blocked!", StringComparison.OrdinalIgnoreCase);
+                var prefix = new char[32768];
+                body = new string(prefix, 0, await reader.ReadBlockAsync(prefix.AsMemory(), ct));
+            }
+            if (IsStreamtape(url) && html && !challenge)
+            {
+                blocked = body.AsSpan(0, Math.Min(body.Length, 16384)).Contains("Client blocked!", StringComparison.OrdinalIgnoreCase);
                 logger.LogInformation("Streamtape diagnóstico: aviso de bloqueo={Blocked}", blocked);
             }
+            // Qué es exactamente (verificación, límite, error del servidor o vídeo): solo se detecta, no se resuelve.
+            var kind = PageBlock.Classify(status, name =>
+                response.Headers.TryGetValues(name, out var values) ? string.Join(", ", values) : null, body);
+            logger.LogInformation("Reproductor diagnóstico {Host}: {Kind}", url.IdnHost, PageBlock.Code(kind));
 
             var reason = blocked ? "Streamtape devolvió el aviso «Client blocked!»." : (challenge, status, html) switch
             {
@@ -87,7 +95,7 @@ public sealed class EmbedDiagnostics(IHttpClientFactory clients, ILogger<EmbedDi
                 (_, _, true) => "El proveedor devolvió HTML.",
                 _ => "La respuesta tiene un tipo de contenido distinto del HTML esperado."
             };
-            var summary = $"HTTP {status}. {reason}" +
+            var summary = $"HTTP {status}. {reason} Detectado: {PageBlock.Label(kind)}." +
                 $" X-Frame-Options: {frameOptions}. CSP frame-ancestors: {(framePolicy ? "presente" : "ausente")}." +
                 (setsCookies ? " La respuesta intenta establecer cookies. Su aceptación se comprueba en el navegador." : "");
             if (followRedirect && !challenge && redirect is not null &&

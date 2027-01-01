@@ -1,0 +1,149 @@
+/* Reproductor propio de Big Picture: sigue la apariencia de StreamHub (Estreno, Foco, Vidrio, Pop, Mosaico; sin apariencia, nocturno). */
+.own-player {
+    --accent: #ff5a4e; --on-accent: #07080a; --text: #f4f4f5; --muted: #d4d4d8;
+    --button: #ffffff1f; --button-text: var(--text); --panel: #0b0c10e6; --track: #ffffff33;
+    --radius: 999px; --pill-radius: 999px; --border: 0; --shadow: none; --blur: none;
+    --font: Archivo, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    --title-size: clamp(1.4rem, 5.6cqw, 4.75rem); --title-weight: 900; --title-case: uppercase;
+    --main-size: clamp(3.2rem, 5.4vw, 5.25rem); --button-size: clamp(2.6rem, 3.6vw, 3.5rem);
+    --shade: linear-gradient(180deg, #07080a66 0%, #07080a00 22%, #07080a00 60%, #07080a99 100%);
+    position: absolute; inset: 0; z-index: 6; overflow: hidden; border-radius: inherit;
+    background: #000; color: var(--text); font-family: var(--font); outline: none;
+    container-type: size;
+}
+.own-player video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; border-radius: 0 !important; background: #000; }
+.own-player video::cue { font-family: "Segoe UI", system-ui, sans-serif; font-size: clamp(1rem, 3.4cqh, 2.6rem); background: #000000b8; color: #fff; }
+.own-player__cue { position: absolute; left: 50%; bottom: 12%; transform: translateX(-50%); max-width: 84%; z-index: 3; pointer-events: none;
+    padding: .2em .55em; border-radius: .25em; background: #0000008c; text-shadow: 0 1px 3px #000; color: #fff; text-align: center; white-space: pre-line;
+    font: 600 clamp(1rem, 3.4cqh, 2.6rem)/1.25 "Segoe UI", system-ui, sans-serif; }
+.own-player__shade { position: absolute; inset: 0; background: var(--shade); pointer-events: none; }
+.own-player__top, .own-player__bottom, .own-player__shade { transition: opacity .35s ease; }
+.own-player:not(.own-player--awake) { cursor: none; }
+.own-player:not(.own-player--awake) .own-player__top,
+.own-player:not(.own-player--awake) .own-player__bottom,
+.own-player:not(.own-player--awake) .own-player__shade { opacity: 0; pointer-events: none; }
+.own-player button { margin: 0; font: inherit; cursor: pointer; }
+.own-player button:focus-visible, .own-player__bar:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+
+.own-player__top { position: absolute; top: clamp(.8rem, 4cqh, 2.5rem); left: clamp(1rem, 4.4cqw, 3.5rem); right: clamp(1rem, 4.4cqw, 3.5rem);
+    display: flex; align-items: center; gap: 1.25rem; }
+.own-player__kicker { font-size: clamp(.7rem, 1.2vw, .95rem); font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: var(--accent); }
+.own-player__chip { margin-inline-start: auto; display: inline-flex; align-items: center; gap: .6rem; padding: .55rem 1.1rem;
+    border-radius: var(--pill-radius); background: var(--button); color: var(--button-text); font-weight: 700; font-size: clamp(.8rem, 1.25vw, 1rem);
+    border: var(--border); box-shadow: var(--shadow); backdrop-filter: var(--blur); }
+.own-player__chip[role="button"] { cursor: pointer; }
+.own-player__chip i { width: .6rem; height: .6rem; border-radius: 50%; background: var(--accent); }
+
+.own-player__bottom { position: absolute; left: clamp(1rem, 4.4cqw, 3.5rem); right: clamp(1rem, 4.4cqw, 3.5rem); bottom: clamp(.8rem, 4.4cqh, 2.75rem);
+    display: flex; flex-direction: column; gap: clamp(.6rem, 2.6cqh, 1.4rem); }
+.own-player__title { display: flex; flex-direction: column; gap: .35rem; }
+.own-player__title strong { font-size: var(--title-size); line-height: 1; font-weight: var(--title-weight); letter-spacing: -.02em; text-transform: var(--title-case);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.own-player__title span { font-size: clamp(.85rem, 1.5vw, 1.25rem); color: var(--muted); font-weight: 500; }
+@container (max-height: 420px) { .own-player__title strong { font-size: clamp(1.2rem, 7cqh, 2.2rem); } .own-player__kicker { display: none; } }
+
+.own-player__timeline { display: flex; align-items: center; gap: 1.1rem; font-weight: 700; font-size: clamp(.8rem, 1.3vw, 1.1rem); font-variant-numeric: tabular-nums; }
+.own-player__timeline > span { min-width: 4.5em; }
+.own-player__timeline > span:last-child { text-align: right; color: var(--muted); }
+.own-player__bar { position: relative; flex: 1; height: .5rem; border-radius: 999px; background: var(--track); cursor: pointer; touch-action: none; }
+.own-player__bar::before { content: ""; position: absolute; inset: -.8rem 0; }
+.own-player__buffer, .own-player__fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: inherit; }
+.own-player__buffer { width: var(--own-buffer, 0%); background: #ffffff2e; }
+.own-player__fill { width: var(--own-progress, 0%); background: var(--accent); }
+.own-player__knob { position: absolute; top: 50%; left: var(--own-progress, 0%); width: 1.35rem; height: 1.35rem; margin: -.675rem 0 0 -.675rem;
+    border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 .3rem color-mix(in srgb, var(--accent) 25%, transparent); }
+
+.own-player__controls { display: flex; align-items: center; gap: clamp(.45rem, 1vw, .9rem); }
+.own-player__controls > button { width: var(--button-size); height: var(--button-size); padding: 0; flex: none; display: grid; place-items: center;
+    border-radius: var(--radius); border: var(--border); background: var(--button); color: var(--button-text); box-shadow: var(--shadow); backdrop-filter: var(--blur); }
+.own-player__controls > button svg { width: 46%; height: 46%; }
+.own-player__controls > .own-player__main { width: var(--main-size); height: var(--main-size); background: var(--accent); color: var(--on-accent); }
+.own-player__controls > .own-player__main svg { width: 40%; height: 40%; }
+.own-player__controls > .own-player__pill { width: auto; padding: 0 1.3rem; border-radius: var(--pill-radius); font-weight: 700; font-size: clamp(.8rem, 1.25vw, 1.05rem); white-space: nowrap; }
+.own-player__controls > .own-player__accent { background: transparent; color: var(--accent); border: 2px solid var(--accent); }
+.own-player__controls > button[hidden] { display: none; }
+.own-player__space { flex: 1; }
+@container (max-width: 760px) { .own-player__controls > [data-own="style"], .own-player__controls > [data-own="mute"] { display: none; } }
+
+.own-player__menu { position: absolute; right: clamp(1rem, 4.4cqw, 3.5rem); bottom: calc(clamp(.8rem, 4.4cqh, 2.75rem) + var(--main-size) + 1rem);
+    min-width: 15rem; max-height: 60cqh; overflow: auto; padding: .5rem; display: grid; gap: .15rem;
+    border-radius: 18px; background: var(--panel); border: var(--border); box-shadow: var(--shadow), 0 18px 50px #0008; backdrop-filter: blur(18px); }
+.own-player__menu[hidden] { display: none; }
+.own-player__menu { max-height: min(70cqh, 34rem); overflow-y: auto; overscroll-behavior: contain; }
+.own-player__menu button { display: flex; align-items: center; gap: .65rem; }
+.own-flag { flex: none; display: inline-grid; place-items: center; width: 1.6rem; height: 1.07rem; border-radius: 3px; overflow: hidden; box-shadow: 0 0 0 1px #0000004d; }
+.own-flag svg { width: 100%; height: 100%; display: block; }
+.own-flag--code { background: #ffffff26; color: inherit; font-size: .62rem; font-weight: 800; letter-spacing: .02em; }
+.own-menu__group::after { content: "›"; margin-inline-start: auto; padding-inline-start: 1rem; font-size: 1.3rem; line-height: 1; opacity: .7; }
+.own-menu__group--on > span:last-of-type { color: var(--accent); }
+.own-player__menu .own-menu__back { font-size: .85rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.own-player__menu p { margin: .4rem .8rem .5rem; font-size: .8rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.own-player__menu button { text-align: left; padding: .7rem .9rem; border: 0; border-radius: 12px; background: transparent; color: var(--text); font-weight: 600; font-size: 1rem; }
+.own-player__menu button:hover, .own-player__menu button:focus-visible { background: #ffffff1a; }
+.own-player__menu button[aria-checked="true"] { color: var(--accent); }
+.own-player__menu button[aria-checked="true"]::after { content: " ✓"; }
+
+.own-player__spinner { position: absolute; left: 50%; top: 50%; width: 3.5rem; height: 3.5rem; margin: -1.75rem; border-radius: 50%;
+    border: .35rem solid #ffffff33; border-top-color: var(--accent); animation: own-spin .9s linear infinite; opacity: 0; transition: opacity .2s; pointer-events: none; }
+.own-player--loading .own-player__spinner { opacity: 1; }
+@keyframes own-spin { to { transform: rotate(360deg); } }
+
+/* Foco: barra única en una tarjeta clara sobre negro, azul. */
+.own-player[data-style="foco"] {
+    --accent: #5b8cff; --on-accent: #fff; --button: #191c22; --text: #f5f6f8; --muted: #aeb6c4; --panel: #0e1014f2;
+    --radius: 16px; --pill-radius: 16px; --font: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --title-weight: 700; --title-case: none; --title-size: clamp(1.2rem, 4cqw, 3rem);
+    --shade: linear-gradient(180deg, #0e101466 0%, #0e101400 22%, #0e101400 60%, #0e101499 100%);
+}
+.own-player[data-style="foco"] .own-player__bottom { background: #0e10145c; border: 1px solid #ffffff14; border-radius: 20px; padding: clamp(.8rem, 2cqw, 1.5rem); }
+.own-player[data-style="foco"] .own-player__kicker { color: #9cb8ff; }
+
+/* Vidrio: cristal esmerilado, blanco. */
+.own-player[data-style="vidrio"] {
+    --accent: #ffffff; --on-accent: #0b0c10; --button: #ffffff24; --muted: #e2e6f0; --panel: #1b2a44b3;
+    --radius: 999px; --pill-radius: 999px; --blur: blur(18px); --border: 1px solid #ffffff38;
+    --font: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; --title-weight: 600; --title-case: none;
+    --shade: linear-gradient(180deg, #0f183055 0%, #0f183000 25%, #0f183000 60%, #0b0c1088 100%);
+}
+.own-player[data-style="vidrio"] .own-player__bottom { padding: clamp(.8rem, 2cqw, 1.6rem); border-radius: 28px; background: #ffffff0f; border: 1px solid #ffffff2e; }
+.own-player[data-style="vidrio"] .own-player__knob { box-shadow: 0 0 0 .3rem #ffffff40, 0 2px 10px #0006; }
+
+/* Pop: bloques blancos con borde negro y sombra dura, rosa. */
+.own-player[data-style="pop"] {
+    --accent: #f2a7c9; --on-accent: #111; --button: #fff; --button-text: #111; --text: #fff; --muted: #f6e3e3; --track: #ffffff;
+    --panel: #fff; --radius: 14px; --pill-radius: 14px; --border: 3px solid #111; --shadow: 4px 4px 0 #111;
+    --font: "Space Grotesk", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; --title-case: none; --title-weight: 700;
+    --shade: linear-gradient(180deg, #11111155 0%, #11111100 22%, #11111100 60%, #11111199 100%);
+}
+.own-player[data-style="pop"] .own-player__bar { height: .9rem; border: 3px solid #111; box-shadow: 3px 3px 0 #111; }
+.own-player[data-style="pop"] .own-player__knob { border: 3px solid #111; box-shadow: none; }
+.own-player[data-style="pop"] .own-player__chip i { border: 2px solid #111; }
+.own-player[data-style="pop"] .own-player__menu button { color: #111; }
+.own-player[data-style="pop"] .own-player__menu button[aria-checked="true"] { background: var(--accent); }
+.own-player[data-style="pop"] .own-player__menu p { color: #555; }
+.own-player[data-style="pop"] .own-player__controls > .own-player__accent { background: var(--accent); color: #111; border: 3px solid #111; }
+.own-player[data-style="pop"] .own-player__kicker { color: #fff; text-shadow: 2px 2px 0 #111; }
+
+/* Mosaico: losetas oscuras redondeadas, verde claro. */
+.own-player[data-style="mosaico"] {
+    --accent: #e8f1d8; --on-accent: #0d0d0f; --button: #26262c; --muted: #c9c9cf; --panel: #1a1a1ef2;
+    --radius: 18px; --pill-radius: 18px; --font: Inter, "Segoe UI", system-ui, sans-serif; --title-case: none; --title-weight: 800;
+    --shade: linear-gradient(180deg, #0d0d0f66 0%, #0d0d0f00 22%, #0d0d0f00 60%, #0d0d0f99 100%);
+}
+.own-player[data-style="mosaico"] .own-player__title strong { font-family: Unbounded, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+.own-player[data-style="mosaico"] .own-player__timeline { background: #1a1a1e66; padding: .7rem 1.1rem; border-radius: 18px; }
+.own-player[data-style="mosaico"] .own-player__controls { background: #1a1a1e66; padding: .6rem; border-radius: 28px; }
+
+/* Nocturno: azul noche y menta. */
+.own-player[data-style="nocturno"] {
+    --accent: #8cf0c4; --on-accent: #080a0f; --button: #151a23; --text: #eef2f7; --muted: #97a3b4; --panel: #111a28f2;
+    --radius: 16px; --pill-radius: 999px; --font: Manrope, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --title-case: none; --title-weight: 800;
+    --shade: linear-gradient(180deg, #080a0f66 0%, #080a0f00 22%, #080a0f00 60%, #080a0f99 100%);
+}
+.own-player[data-style="nocturno"] .own-player__controls > .own-player__main { border-radius: 26px; box-shadow: 0 0 30px #8cf0c455; }
+
+/* Marco de un servidor mientras StreamHub espera su enlace (hasta 12 s). */
+/* El marco sigue pintándose debajo (oculto, el navegador pausa sus vídeos y el arranque automático no pulsa). */
+.inline-playback-screen.own-pending::after { content: "Preparando el reproductor…"; position: absolute; inset: 0; z-index: 5; display: grid; place-items: center;
+    background: #07080a; color: #d4d4d8; font-weight: 700; letter-spacing: .02em; border-radius: inherit; }
