@@ -1,0 +1,45 @@
+@* Solo en StreamHub TV (Ajustes): vincular el móvil con esta tele y estado de la biblioteca compartida con el PC. *@
+<section class="m-section tv-pairing" aria-label="Móvil y biblioteca">
+    <h2 class="m-settings-heading">Manejar desde el móvil</h2>
+    @if (Shell.PhonePairing(Profile) is { } pairing)
+    {
+        <div class="tv-pairing-card">
+            <div class="tv-qr" aria-label="Código QR para vincular el móvil">@((MarkupString)pairing.Svg)</div>
+            <div class="tv-pairing-copy">
+                <p>En el iPhone o el Android: <strong>Ajustes → StreamHub TV → Vincular con la tele</strong> y apunta a este código.</p>
+                <p class="m-meta">Desde el móvil: mando, servidor, subtítulos, audio y «No soy un robot» cuando un servidor lo pida.</p>
+                <p class="m-meta">Esta tele: @(Shell.Address ?? "sin red")</p>
+                <details class="tv-code">
+                    <summary>Ver el código (para pegarlo en el móvil)</summary>
+                    <code>@pairing.Text</code>
+                </details>
+                @if (Shell.Phones(Profile) is { Count: > 0 } phones)
+                {
+                    <p class="m-meta">Vinculados: @string.Join(", ", phones)</p>
+                    <button type="button" class="m-outline" @onclick="() => Shell.ForgetPhones(Profile)">Desvincular los móviles</button>
+                }
+            </div>
+        </div>
+    }
+    else
+    {
+        <p class="m-meta">Conecta la tele a la red de casa para manejarla desde el móvil.</p>
+    }
+
+    <h2 class="m-settings-heading">Biblioteca compartida</h2>
+    @if (LibraryAddress is { Length: > 0 } address)
+    {
+        <p class="m-meta">Mi lista, historial y «Continuar viendo» de este perfil se sincronizan con el PC principal (@address), como el móvil.</p>
+    }
+    else
+    {
+        <p class="m-meta">Para compartir la biblioteca de este perfil con el PC y el móvil: en el móvil, <strong>Ajustes → StreamHub TV →
+            Compartir la biblioteca con la tele</strong> y escanea el QR del perfil en el PC (Ajustes → PC principal).</p>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public ITvShell Shell { get; set; } = default!;
+    [Parameter] public int Profile { get; set; }
+    [Parameter] public string? LibraryAddress { get; set; }
+}
