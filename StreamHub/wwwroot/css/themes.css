@@ -12,6 +12,7 @@
 }
 
 [data-theme="netflix"]   { --bg: #141414; --accent: #e50914; --surface: #1f1f1f; --radius: .25rem; }
+[data-theme="crunchyroll"] { --bg: #141211; --accent: #ff914c; --surface: #231d19; --radius: .5rem; }
 [data-theme="prime"]     { --bg: #0f171e; --accent: #00a8e1; --surface: #1b2530; --radius: .5rem; }
 [data-theme="max"]       { --bg: #0b0b2b; --accent: #7a3cff; --surface: #1a1a4a; --radius: .75rem; }
 [data-theme="disney"]    { --bg: #0b1030; --accent: #3b82f6; --surface: #16204f; --radius: 1.25rem; }
@@ -24,6 +25,25 @@ body {
     font-family: var(--font);
     font-size: var(--font-size-base);
 }
+
+body:has(.platform-heading) {
+    background: radial-gradient(ellipse at 18% 0, color-mix(in srgb, var(--accent) 23%, var(--bg)), transparent 960px), var(--bg);
+}
+
+.platform-heading {
+    display: flex;
+    align-items: center;
+    gap: clamp(.85rem, 2vw, 1.65rem);
+    margin-block: 1rem 1.3rem;
+    padding: clamp(1rem, 2.8vw, 2.3rem);
+    border: 1px solid color-mix(in srgb, var(--accent) 46%, transparent);
+    border-radius: 1rem;
+    background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 26%, var(--surface)), var(--surface) 82%);
+}
+
+.platform-heading img { width: clamp(2.6rem, 5vw, 4.5rem); aspect-ratio: 1; border-radius: .65rem; }
+.platform-heading h1 { font-size: clamp(1.7rem, 4vw, 3.2rem); margin: 0; overflow-wrap: anywhere; }
+.platform-heading p { color: var(--fg); opacity: .8; margin: 0 0 .25rem; font-size: .86rem; }
 
 /* Foco TV: visible y sin depender de :hover */
 :where(a, button, [tabindex]):focus-visible {

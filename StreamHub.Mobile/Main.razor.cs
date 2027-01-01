@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
@@ -39,7 +40,7 @@ public sealed partial class Main
     private int subtitleRevision;
     private CancellationTokenSource? subtitleLookup;
     private string session = "";
-    private string? completedPlayback;
+    private string? completedPlayback, autoNextPlayback;
     private DateTimeOffset playbackStartedAt;
     private string? statisticsSession;
     private int playbackProfileId, playbackAutoNextSeconds;
@@ -48,7 +49,7 @@ public sealed partial class Main
     private bool registerPlayer;
     private DotNetObjectReference<Main>? callback;
     private CancellationTokenSource? operation;
-    private PlaybackSegment? IntroSegment;
+    private PlaybackSegment[] skipSegments = [];
     private bool resetScroll;
     private string SubtitleLookupLanguage => preferredSubtitle == "off" ? "es" : preferredSubtitle;
     protected override async Task OnInitializedAsync()
@@ -77,6 +78,9 @@ public sealed partial class Main
     {
         foreach (var key in MobileServices.Keys)
             Configuration[key] = await Secrets.ReadAsync(key);
+        // El token compartido sustituye al guardado, salvo que el usuario haya puesto el suyo en Ajustes.
+        if (TmdbDefaultToken.Value is { } sharedCatalog && await Secrets.ReadAsync(MobileServices.TmdbOwnToken) != "1")
+            Configuration[MobileServices.TmdbKey] = sharedCatalog;
         await Remote.WaitForInitialServiceCacheAsync(syncLifetime!.Token);
         if (string.IsNullOrEmpty(Configuration[MobileServices.TmdbKey]))
         {
@@ -127,10 +131,29 @@ public sealed partial class Main
     {
         var delay = TimeSpan.FromSeconds(25);
         var previousProfile = 0;
+        var nextJoin = DateTime.MinValue;
+        var lastFailed = false;
         try
         {
             while (!ct.IsCancellationRequested)
             {
+                // PC principal en la wifi: se busca al abrir, cada 3 min y al minuto de un fallo (p. ej. si cambió de IP).
+                if (DateTime.UtcNow >= nextJoin && !changingSyncLink)
+                {
+                    var joined = 0;
+                    try { joined = await LibrarySync.AutoJoinAsync(ct); }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { }
+                    nextJoin = DateTime.UtcNow.AddMinutes(3);
+                    if (joined > 0)
+                    {
+                        syncLinkRevision++;
+                        await InvokeAsync(async () =>
+                        {
+                            syncAddress = await LibrarySync.AddressAsync(State.Profile.Id);
+                            StateHasChanged();
+                        });
+                    }
+                }
                 await InvokeAsync(async () =>
                 {
                     var profile = State.Profile.Id;
@@ -140,12 +163,18 @@ public sealed partial class Main
                     delay = result is { Succeeded: false }
                         ? TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, 120))
                         : TimeSpan.FromSeconds(25);
+                    if (result is { Succeeded: false } && !lastFailed) nextJoin = DateTime.UtcNow.AddSeconds(60);
+                    lastFailed = result is { Succeeded: false };
                 });
-                await Task.Delay(delay, ct);
+                // Tras un fallo se espera más, pero un cambio hecho aquí o volver a la app sincronizan al momento.
+                await LibrarySync.WaitAsync(previousProfile, delay, ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
+
+    [JSInvokable]
+    public void WakeSync() => LibrarySync.Wake();
 
     private async Task<MobileLibrarySync.Result?> SyncNowAsync(CancellationToken ct = default)
     {
@@ -153,7 +182,11 @@ public sealed partial class Main
         var linkRevision = syncLinkRevision;
         var before = State.Profile;
         var id = before.Id;
-        var calendarBefore = view is "home" or "calendar" ? State.FollowedSeries().Take(20).ToArray() : null;
+        HashSet<(int Id, int? Season, int? Episode)> SeenEpisodes() =>
+            State.Recent.Where(x => x.Title.Type == "tv" && x.Percent >= 100)
+                .Select(x => (x.Title.Id, x.Season, x.Episode)).ToHashSet();
+        var seenBefore = view is "home" or "list" or "space" ? SeenEpisodes() : null;
+        var calendarBefore = view is "home" or "calendar" ? State.FollowedSeries().ToArray() : null;
         var result = await LibrarySync.SyncAsync(id, ct);
         if (result is null || ct.IsCancellationRequested || State.Profile.Id != id) return null;
         var profile = State.Profile;
@@ -175,11 +208,13 @@ public sealed partial class Main
             pendingSyncProfile = pending;
             syncStatus = result.Message;
         }
+        if (result.Succeeded && seenBefore is not null && !seenBefore.SetEquals(SeenEpisodes()))
+            await LoadFinishedSeriesAsync(profile, ct, onlyWatchlist: view == "home" && !HideSeen);
         if (statusChanged || profile != before ||
             (result.Succeeded && view is ("list" or "space" or "history" or "home" or "settings")))
             StateHasChanged();
         if (result.Succeeded && calendarBefore is not null && view is ("home" or "calendar") &&
-            !calendarBefore.SequenceEqual(State.FollowedSeries().Take(20)))
+            !calendarBefore.SequenceEqual(State.FollowedSeries()))
             await LoadCalendarAsync(ct);
         return linkRevision == syncLinkRevision ? result : null;
     }
@@ -344,6 +379,14 @@ public sealed partial class Main
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        await HomeWidgetAfterRenderAsync();
+        await RemoteAfterRenderAsync();
+        if (firstRender)
+        {
+            if (Tv) TvFirstRender(); else StartRemote();
+            callback ??= DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("streamHubMobile.enablePreviews", callback);
+        }
         if (resetScroll)
         {
             resetScroll = false;
@@ -364,6 +407,7 @@ public sealed partial class Main
     private void Switch(string tab)
     {
         operation?.Cancel();
+        ClosePreview();
         view = tab;
         resetScroll = true;
         observeCatalogTail = false;
@@ -389,11 +433,18 @@ public sealed partial class Main
         var ct = Start();
         var profile = State.Profile;
         var finish = tab is "list" or "space" ? LoadFinishedSeriesAsync(profile, ct) : Task.CompletedTask;
+        try { await ResolvePendingNamesAsync(profile, ct); }
+        finally { await finish; }
+    }
+
+    // Títulos sincronizados que solo traen el número («Película #614722»): se piden a TMDb y se guardan con su nombre.
+    private async Task ResolvePendingNamesAsync(LocalProfile profile, CancellationToken ct)
+    {
         var pending = State.List.Concat(State.Favorites).Concat(State.Recent.Select(item => item.Title))
             .Concat(State.Collections.SelectMany(list => list.Items))
             .Where(title => title.Name.EndsWith($" #{title.Id}", StringComparison.Ordinal))
             .DistinctBy(title => (title.Type, title.Id)).ToArray();
-        if (pending.Length == 0) { await finish; return; }
+        if (pending.Length == 0) return;
         var updated = new System.Collections.Concurrent.ConcurrentDictionary<(string, int), LocalTitle>();
         try
         {
@@ -423,7 +474,6 @@ public sealed partial class Main
             });
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        finally { await finish; }
     }
 
     private async Task LoadFinishedSeriesAsync(LocalProfile profile, CancellationToken ct, bool onlyWatchlist = false)
@@ -473,7 +523,7 @@ public sealed partial class Main
         source = null;
         options = [];
         subtitles = [];
-        IntroSegment = null;
+        skipSegments = [];
         session = "";
     }
 
@@ -550,13 +600,15 @@ public sealed partial class Main
     private SourceQuery PlaybackQuery() => new(detail!.DisplayTitle, detail.OriginalTitle ?? detail.OriginalName,
         detail.DisplayDate?.Split('-')[0], detailType, preferredAudio, detail.OriginalLanguage,
         detail.Id, detail.ImdbId ?? detail.ExternalIds?.ImdbId, CatalogLanguage: State.Profile.Language,
-        PosterPath: detail.PosterPath, BackdropPath: detail.BackdropPath);
+        PosterPath: detail.PosterPath, BackdropPath: detail.BackdropPath, IsAnime: detail.Genres.Any(genre => genre.Id == 16));
 
     private async Task PlayAsync()
     {
         if (detail is null || (detailType == "tv" && episode <= 0)) return;
         var ct = Start();
         ResetPlayer();
+        sourceIssue = hdfullIssue = null;
+        rejected.Clear();
         notice = "Buscando vídeo…";
         playingEpisode = detailType == "tv" ? new(season, episode) : null;
         playbackStartedAt = DateTimeOffset.UtcNow;
@@ -567,7 +619,8 @@ public sealed partial class Main
         var experience = State.Data.Experience.GetValueOrDefault(State.Profile.Id);
         var saved = State.Data.PlaybackPreferences.GetValueOrDefault($"{State.Profile.Id}:{detailType}:{detail.Id}");
         var preferredProvider = PreferredProvider;
-        preferredAudio = saved?.Language ?? State.Profile.PreferredPlaybackLanguage ?? experience?.Audio ?? PlaybackLanguage.Default(detail.OriginalLanguage);
+        preferredAudio = MobilePlaybackOrder.Audio(State.Profile.PreferredPlaybackLanguage, saved?.Language,
+            experience?.Audio, detail.OriginalLanguage);
         preferredSubtitle = saved?.SubtitleLanguage ?? experience?.Subtitles ?? (detail.OriginalLanguage == "es" ? "off" : "es");
         subtitleOffset = saved?.Offset ?? 0;
         try
@@ -576,13 +629,19 @@ public sealed partial class Main
                 State.Data.ExtraProviders.GetValueOrDefault(State.Profile.Id),
                 State.Data.Providers.GetValueOrDefault(State.Profile.Id), ct);
             ct.ThrowIfCancellationRequested();
-            options = result.Sources.OrderByDescending(item => preferredProvider is not null && item.SourceId == preferredProvider)
-                .ThenByDescending(item => saved?.ProviderId is not null && item.SourceId == saved.ProviderId)
-                .ThenByDescending(item => item.LanguageCode == preferredAudio).ToArray();
+            hdfullIssue = result.Failures.FirstOrDefault(f => f.StartsWith("HDFull", StringComparison.OrdinalIgnoreCase));
+            options = TvOrder([.. Health.Order(MobilePlaybackOrder.Sort(result.Sources, preferredAudio, preferredProvider, saved?.ProviderId))]);
+            if (HomeLaunch.Server is { Length: > 0 } wanted)
+            {
+                // Prueba en el simulador: primero el servidor pedido.
+                options = [.. options.OrderBy(option => SourceName(option).Contains(wanted, StringComparison.OrdinalIgnoreCase) ? 0 : 1)];
+                Console.WriteLine("[StreamHub] servidores: " + string.Join(", ", options.Select(SourceName)));
+            }
             if (options.Length > 0)
             {
                 Select(0);
-                if (source?.Mode == PlaybackMode.Direct) _ = LoadIntroAsync(query: PlaybackQuery(), playbackSession: session, ct);
+                StartAutomaticFailover();
+                _ = LoadIntroAsync(query: PlaybackQuery(), playbackSession: session, ct);
                 notice = null;
                 LoadPreferredSubtitles();
                 await OpenProviderAsync();
@@ -609,21 +668,105 @@ public sealed partial class Main
         registerPlayer = source.Mode == PlaybackMode.Direct;
     }
 
-    private async Task OpenProviderAsync()
+    private async Task OpenProviderAsync() => await OpenProviderAsync(false);
+
+    private async Task OpenProviderAsync(bool cast)
     {
         if (source is not { Mode: PlaybackMode.Embed or PlaybackMode.DesktopPage, Url: { } url } embed) return;
         var current = session;
         var resume = CurrentPosition is { Percent: < 100, Seconds: > 0 } previous ? previous.Seconds : 0;
+        var skin = await SkinConfigAsync(embed);
         try { await ProviderPlayer.OpenAsync(url, SourceName(embed), new(resume, (seconds, duration, ended) =>
             InvokeAsync(async () =>
             {
-                await SavePlaybackProgressAsync(current, seconds * 100 / duration, ended, seconds, duration, 0);
+                if (seconds > 0 && session == current) RecordSourceWorked(embed);
+                if (embed.SourceId != AnimeCatalog.JkAnimeId || AnimeCatalog.IsJkAnimeEpisode(url, playingEpisode?.Number ?? 1))
+                    await SavePlaybackProgressAsync(current, seconds * 100 / duration, ended, seconds, duration, 0);
                 StateHasChanged();
-            }))); }
+            }), embed.SourceId == "hdfull" ? message => PlaybackIssueAsync(current, url, message) : null,
+                Title: detail?.DisplayTitle, HasEpisodes: detailType == "tv",
+                OpenPanel: panel => OpenNativePanelAsync(current, panel),
+                Sources: [.. options.Select(ViewerSourceLabel)], CurrentSource: sourceIndex,
+                SwitchSource: index => InvokeAsync(() => session == current ? ChangeSource(index) : Task.CompletedTask),
+                AutoNext: AutomaticNextFor(current),
+                Shortcut: (seconds, duration) => ViewerShortcutAt(current, seconds, duration), CastOnOpen: cast,
+                OwnPlayer: ProviderPlayer.SupportsOwnPlayer && !ownFailed.Contains(OwnKey(embed)) ? video => InvokeAsync(() => UseOwnPlayer(current, embed, video)) : null,
+                Skin: skin)); }
         catch (InvalidOperationException) { notice = "No se pudo abrir la vista del proveedor."; }
     }
 
-    private async Task OpenNativeAsync()
+    // Mi reproductor (Android, como en el PC): el visor ha cogido el vídeo del servidor y lo pasa aquí, al reproductor de
+    // StreamHub (subtítulos de Koddo, «Español - StreamHub», ajuste…), por el intermediario del móvil. Al cambiar de servidor se
+    // vuelve a abrir el visor y se repite solo. Si aquí no se puede reproducir, se vuelve a la página del servidor (plan B)
+    // y ese servidor ya no se intenta en esta sesión de la app.
+    private readonly HashSet<string> ownFailed = [];
+
+    // «Mi reproductor encima» en el visor (iPhone): la configuración del reproductor de StreamHub (estilo del perfil, CSS, iconos)
+    // con el título y el servidor de esta ficha. Sin ella el visor enseña la página del servidor como siempre.
+    private async Task<string?> SkinConfigAsync(PlaybackSource embed)
+    {
+        if (!ProviderPlayer.SupportsOwnPlayer) return null;
+        try
+        {
+            var config = await JS.InvokeAsync<JsonElement>("streamHubOwnPlayer.skinConfig");
+            if (System.Text.Json.Nodes.JsonNode.Parse(config.GetRawText()) is not System.Text.Json.Nodes.JsonObject node) return null;
+            node["title"] = detail?.DisplayTitle ?? "";
+            node["label"] = SourceName(embed);
+            node["episode"] = playingEpisode is { } item ? $"T{item.Season} · E{item.Number}" : "";
+            node["report"] = false;
+            // En el móvil, siempre el aspecto normal de su reproductor.
+            node["style"] = "nocturno";
+            node["accent"] = "";
+            return node.ToJsonString();
+        }
+        catch (Exception ex) when (ex is JSException or JsonException or InvalidOperationException or TaskCanceledException) { return null; }
+    }
+    private PlaybackSource? ownEmbed;
+    private static string OwnKey(PlaybackSource option) => (option.SourceId ?? option.Provider ?? "") + "|" + option.Url?.IdnHost;
+
+    private OwnPlayerVideo? ownVideo;
+
+    // Mi reproductor sigue en el minuto en que iba la página del servidor (aún no guardado en el perfil).
+    private bool OwnResume => source?.Url is { } playing && ownVideo is { Seconds: > 5, Duration: > 0 } own && own.Local == playing;
+    private double? ResumeSeconds => OwnResume ? ownVideo!.Seconds : CurrentPosition?.Seconds;
+    private double? ResumePercent => OwnResume ? ownVideo!.Seconds * 100 / ownVideo.Duration : CurrentPosition?.Percent;
+
+    private void UseOwnPlayer(string current, PlaybackSource embed, OwnPlayerVideo video)
+    {
+        if (session != current || source != embed) return;
+        ownEmbed = embed;
+        ownVideo = video;
+        source = embed with { Mode = PlaybackMode.Direct, Url = video.Local, Format = video.Hls ? StreamType.Hls : StreamType.Mp4 };
+        session = Guid.NewGuid().ToString("N");
+        registerPlayer = true;
+        notice = null;
+        LoadPreferredSubtitles();
+        StateHasChanged();
+    }
+
+    private async Task OwnPlayerFailedAsync()
+    {
+        if (ownEmbed is not { } embed || source is not { Mode: PlaybackMode.Direct, Url.IsLoopback: true }) return;
+        ownFailed.Add(OwnKey(embed));
+        ownEmbed = null;
+        source = embed;
+        session = Guid.NewGuid().ToString("N");
+        notice = "Este servidor no va en el reproductor de StreamHub: se abre su página.";
+        await OpenProviderAsync();
+    }
+
+    // Etiqueta del servidor en el selector del visor nativo: nombre, idioma y el último fallo conocido.
+    private string ViewerSourceLabel(PlaybackSource option)
+    {
+        var issue = option.Url is { } address && rejected.ContainsKey(address) ? " · falló"
+            : HealthNote(option) is { } note ? " · " + note : "";
+        return $"{SourceName(option)} · {LanguageLabel(option)}{issue}";
+    }
+
+    private async Task OpenNativeAsync() => await OpenNativeAsync(ProviderPlayer.SupportsCast);
+
+    // Android: «Chromecast» abre el visor nativo con la lista de Chromecast y manda la película (como AirPlay en el iPhone).
+    private async Task OpenNativeAsync(bool cast)
     {
         if (source is not { Mode: PlaybackMode.Direct, Url: { } url } direct || !ProviderPlayer.CanOpenNative(direct)) return;
         var current = session;
@@ -636,19 +779,30 @@ public sealed partial class Main
                 {
                     await SavePlaybackProgressAsync(current, seconds * 100 / duration, ended, seconds, duration, 0);
                     StateHasChanged();
-                })));
+                }), CastOnOpen: cast));
         }
         catch (InvalidOperationException) { notice = "No se pudo abrir la fuente en el reproductor nativo."; }
     }
 
-    private async Task ChangeSource(int index)
+    private async Task ChangeSource(int index, bool automatic = false)
     {
         if (index >= 0 && index < options.Length)
         {
+            if (!automatic) automaticFailover = false;
             sheet = null;
+            sourceIssue = null;
             Select(index);
-            if (source?.Mode == PlaybackMode.Direct)
-                _ = LoadIntroAsync(PlaybackQuery(), session, operation?.Token ?? CancellationToken.None);
+            var choice = options[index];
+            if (choice.Url is not null) rejected.Remove(choice.Url);
+            if (GroupFor(choice) is not "server") preferredAudio = GroupFor(choice);
+            if (detail is not null)
+            {
+                var key = $"{State.Profile.Id}:{detailType}:{detail.Id}";
+                var preference = new LocalPlaybackPreference(choice.SourceId, preferredAudio, preferredSubtitle, subtitleOffset);
+                await State.ChangeAsync(data => data.PlaybackPreferences[key] = preference);
+                if (source != choice) return;
+            }
+            _ = LoadIntroAsync(PlaybackQuery(), session, operation?.Token ?? CancellationToken.None);
             LoadPreferredSubtitles();
             await OpenProviderAsync();
         }
@@ -658,14 +812,59 @@ public sealed partial class Main
     private bool UseSubDl => SubDl.Enabled && State.IsSubtitleServiceAllowed("subdl");
     private bool UseOpenSubtitles => OpenSubs.Enabled && State.IsSubtitleServiceAllowed("opensubtitles");
 
+    // Sincronizar con la voz (lo escucha el PC vinculado) y ajuste a mano en «Audio y subtítulos».
+    private string? speechSyncStatus;
+    private bool speechSyncBusy;
+
+    private async Task SyncSubtitlesWithSpeechAsync(IReadOnlyList<SubtitleCue> cues, Uri video, bool asked)
+    {
+        if (speechSyncBusy) return;
+        var profileId = State.Profile.Id;
+        speechSyncBusy = true;
+        if (asked) { speechSyncStatus = "Sincronizando con la voz en el PC…"; StateHasChanged(); }
+        try
+        {
+            // Con mi reproductor, el PC escucha el vídeo original del servidor (con su Referer), no el intermediario del móvil.
+            var (target, referer) = video.IsLoopback && ownVideo is { } own && own.Local == video ? (own.Original, own.Referer) : (video, null);
+            var found = await LibrarySync.SyncSpeechAsync(profileId, target, referer, cues, operation?.Token ?? CancellationToken.None);
+            if (!ReferenceEquals(subtitles, cues)) return;
+            if (found is not { } sync) { if (asked) speechSyncStatus = "No se pudieron sincronizar solos (hace falta el PC vinculado con ffmpeg)."; return; }
+            if (sync.Rate != 1 || sync.Shift != 0)
+                subtitles = [.. cues.Select(c => c with { Start = Math.Max(0, c.Start * sync.Rate + sync.Shift), End = c.End * sync.Rate + sync.Shift })];
+            speechSyncStatus = sync.Rate == 1 && sync.Shift == 0 ? "Sincronizados con la voz."
+                : $"Sincronizados con la voz ({sync.Shift.ToString("+0.0;-0.0", System.Globalization.CultureInfo.GetCultureInfo("es-ES"))} s{(sync.Rate != 1 ? ", otra velocidad" : "")}).";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or OperationCanceledException or InvalidOperationException)
+        {
+            if (asked) speechSyncStatus = "No se pudo contactar con el PC para sincronizar.";
+        }
+        finally
+        {
+            speechSyncBusy = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task NudgeSubtitlesAsync(double delta)
+    {
+        subtitleOffset = Math.Clamp(Math.Round(subtitleOffset + delta, 2), -30, 30);
+        if (detail is null) return;
+        var key = $"{State.Profile.Id}:{detailType}:{detail.Id}";
+        var (sourceId, audio, selected, offset) = (source?.SourceId, preferredAudio, preferredSubtitle, subtitleOffset);
+        await State.ChangeAsync(data => data.PlaybackPreferences[key] = new(sourceId, audio, selected, offset));
+    }
+
+    private Task SyncSubtitlesNowAsync() => subtitles.Count >= 40 && source is { Mode: PlaybackMode.Direct, Url: { } video }
+        ? SyncSubtitlesWithSpeechAsync(subtitles, video, true) : Task.CompletedTask;
+
     private void LoadPreferredSubtitles()
     {
-        if (source?.Mode == PlaybackMode.Direct && subtitles.Count == 0 &&
-            preferredSubtitle is "es" or "en" && (UseSubDl || UseOpenSubtitles))
+        PreloadKoddoCatalog();
+        if (source?.Mode == PlaybackMode.Direct && subtitles.Count == 0 && preferredSubtitle is "es" or "en")
             _ = LoadSubtitlesAsync(++subtitleRevision, session, preferredSubtitle, showStatus: false);
     }
 
-    private async Task LoadSubtitlesAsync(int revision, string playback, string language, bool showStatus = true)
+    private async Task LoadSubtitlesAsync(int revision, string playback, string language, bool showStatus = true, bool skipKoddo = false)
     {
         var playbackToken = operation?.Token ?? CancellationToken.None;
         using var lookup = new CancellationTokenSource();
@@ -676,18 +875,56 @@ public sealed partial class Main
         if (showStatus) notice = SubtitleSearchNotice;
         var query = PlaybackQuery();
         var episode = playingEpisode;
+        bool Current() => revision == subtitleRevision && playback == session;
         try
         {
-            var (found, subDlFailed) = await MobileSubtitleLookup.FindAsync(
+            Task<(IReadOnlyList<SubtitleCue> Cues, bool PrimaryFailed)> SearchAsync(string language) => MobileSubtitleLookup.FindAsync(
                 token => UseSubDl ? SubDl.FindAsync(query, episode, token, language) : Task.FromResult<IReadOnlyList<SubtitleCue>>([]),
                 async token =>
                 {
                     if (!UseOpenSubtitles) return [];
                     var results = await OpenSubs.SearchAsync(query, episode, language, token);
+                    // Las demás versiones de OpenSubtitles salen en el menú del reproductor («Otra versión: …»).
+                    if (language == "es" && Current()) { versionList = results.Take(8).ToArray(); versionActive = results.FirstOrDefault()?.FileId.ToString(CultureInfo.InvariantCulture) ?? ""; }
                     return results.FirstOrDefault() is { } match ? await OpenSubs.DownloadAsync(match, token) : [];
                 }, ct);
-            if (revision != subtitleRevision || playback != session) return;
+            // Primero Koddo (el catálogo de su reproductor, sin cuota): su español o su inglés traducido (en el PC vinculado o,
+            // sin PC, en el propio aparato). Su catálogo entero sale en el menú del reproductor, como en Big Picture.
+            IReadOnlyList<SubtitleCue> found = [];
+            var subDlFailed = false;
+            var active = "";
+            if (!skipKoddo)
+            {
+                var list = await KoddoCatalogAsync(query, episode, ct);
+                foreach (var item in list.Where(item => KoddoBase(item.Lang) == language).OrderBy(item => item.HearingImpaired).Take(3))
+                {
+                    try { found = await KoddoSubs.DownloadAsync(query, episode, item, ct); }
+                    catch (Exception ex) when (!ct.IsCancellationRequested && ex is IOException or HttpRequestException or JsonException or InvalidDataException or OperationCanceledException) { }
+                    if (found.Count > 0) { active = item.Index.ToString(CultureInfo.InvariantCulture); break; }
+                }
+                if (found.Count == 0 && language == "es" && Current())
+                {
+                    timeout.CancelAfter(TimeSpan.FromMinutes(20));
+                    found = await TranslateKoddoEnglishAsync(query, episode, list, ct);
+                    if (found.Count > 0) active = "auto";
+                }
+            }
+            if (found.Count == 0 && (UseSubDl || UseOpenSubtitles))
+            {
+                timeout.CancelAfter(TimeSpan.FromSeconds(35));
+                (found, subDlFailed) = await SearchAsync(language);
+                if (found.Count == 0 && language == "es" && Current())
+                {
+                    timeout.CancelAfter(TimeSpan.FromMinutes(20));
+                    var english = await SearchAsync("en");
+                    found = await TranslateEnglishAsync(english.Cues, ct);
+                }
+            }
+            if (!Current()) return;
             subtitles = found;
+            koddoActive = active;
+            speechSyncStatus = null;
+            // La sincronización con la voz la pide el reproductor de StreamHub (OwnPlayerSpeechAsync) y lleva él el ajuste.
             if (showStatus)
                 notice = found.Count > 0 ? null : subDlFailed
                     ? "Falló la consulta de SubDL y no se encontraron subtítulos alternativos."
@@ -696,10 +933,9 @@ public sealed partial class Main
         }
         catch (OperationCanceledException) when (playbackToken.IsCancellationRequested || lookup.IsCancellationRequested) { }
         catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException or
-            InvalidDataException or OperationCanceledException or InvalidOperationException)
+            InvalidDataException or OperationCanceledException or InvalidOperationException or Microsoft.ML.OnnxRuntime.OnnxRuntimeException)
         {
-            if (showStatus && !playbackToken.IsCancellationRequested && !lookup.IsCancellationRequested &&
-                revision == subtitleRevision && playback == session)
+            if (showStatus && !playbackToken.IsCancellationRequested && !lookup.IsCancellationRequested && Current())
                 notice = "Falló la consulta de subtítulos.";
         }
         finally
@@ -715,17 +951,25 @@ public sealed partial class Main
     private async Task ToggleSeenAsync()
     {
         if (detail is null || detailType == "tv" && episode <= 0) return;
+        var target = !CurrentIsWatched;
         await MarkAsync(LocalTitle.From(detail, detailType), detailType == "tv" ? season : null,
-            detailType == "tv" ? episode : null, !CurrentIsWatched);
+            detailType == "tv" ? episode : null, target);
+        if (detailType == "movie")
+        {
+            if (target) markedSeen.Add(("movie", detail.Id));
+            else markedSeen.Remove(("movie", detail.Id));
+        }
     }
 
     [JSInvokable]
     public async Task<bool> SavePlaybackProgressAsync(string playback, double percent, bool ended,
         double? seconds, double? duration, double effective)
     {
-        if (source is null || detail is null || playback != session || playback == completedPlayback ||
+        if (source is null || detail is null || playback != session ||
             !double.IsFinite(percent) || (!ended && percent <= 0)) return true;
-        if (ended) completedPlayback = playback;
+        var alreadyCompleted = playback == completedPlayback;
+        var completed = alreadyCompleted || ended || PlaybackCompletion.Reached(seconds, duration, skipSegments);
+        if (completed) completedPlayback = playback;
         if (double.IsFinite(effective) && effective is >= 0 and <= 86_400)
             sourceEffectiveSeconds = Math.Max(sourceEffectiveSeconds, effective);
         var date = DateTimeOffset.UtcNow;
@@ -733,16 +977,23 @@ public sealed partial class Main
         {
             await State.RecordAsync(playbackProfileId, new(LocalTitle.From(detail, detailType), playingEpisode?.Season,
                 playingEpisode?.Number, seconds is { } value && double.IsFinite(value) ? Math.Max(0, value) : 0,
-                ended ? 100 : Math.Clamp(percent, 0, 99.9), date, duration), playbackStartedAt, statisticsSession,
+                completed ? 100 : Math.Clamp(percent, 0, 99.9), date, duration), playbackStartedAt, statisticsSession,
                 Math.Min(previousSourcesEffectiveSeconds + sourceEffectiveSeconds, 86_400));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            if (ended && completedPlayback == playback) completedPlayback = null;
+            if (completed && !alreadyCompleted && completedPlayback == playback) completedPlayback = null;
             return false;
         }
-        if (ended && playback == session && source?.Mode == PlaybackMode.Direct) await CountDownAsync(playback);
+        if (ended) ScheduleAutoNext(playback);
         return true;
+    }
+
+    private void ScheduleAutoNext(string playback)
+    {
+        if (playback != session || autoNextPlayback == playback || source?.Mode != PlaybackMode.Direct) return;
+        autoNextPlayback = playback;
+        _ = CountDownAsync(playback);
     }
 
     private void ShowSettings()
@@ -851,6 +1102,7 @@ public sealed partial class Main
                 var key = MobileServices.Keys[index];
                 var value = values[index].Trim();
                 await Secrets.WriteAsync(key, value);
+                if (key == MobileServices.TmdbKey) await Secrets.WriteAsync(MobileServices.TmdbOwnToken, "1");
                 Configuration[key] = value;
             }
             tmdb = subdl = openKey = openToken = "";
@@ -868,11 +1120,15 @@ public sealed partial class Main
 
     public void Dispose()
     {
+        TvDispose();
+        UnhookHomeLaunch();
+        StopRemote();
         subtitleLookup?.Cancel();
         syncLifetime?.Cancel();
         syncLifetime?.Dispose();
         operation?.Cancel();
         operation?.Dispose();
+        ClosePreview();
         callback?.Dispose();
         countdown?.Cancel();
     }
